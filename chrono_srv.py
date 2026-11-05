@@ -4,7 +4,7 @@
 Jalan: python3 chrono_srv.py
 HTTPS di :443 pakai cert Let's Encrypt untuk 43-153-205-238.sslip.io.
 """
-import ssl, json, time, base64, os, sys, glob, urllib.error
+import ssl, json, time, base64, os, sys, glob, hmac, hashlib, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 import store
@@ -22,6 +22,23 @@ KEY = "/etc/letsencrypt/live/%s/privkey.pem" % HOST
 PAD = os.environ.get("PAD", "")
 
 ACCOUNT_ID = os.environ.get("ACCOUNT_ID", "12497454")
+# --- token: HS256 asli (bukan "b64(b'chrono-local')" lagi) + umur sesi -----------
+# Rahasia di-inject lewat env FF_SECRET (systemd Environment=). Fallback statis cuma
+# biar dev lokal nggak ngamuk; JANGAN biarin ini kepakai di deploy publik.
+_jf = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".token_secret")
+FF_SECRET = os.environ.get("FF_SECRET", "").encode()
+if not FF_SECRET:
+    try:
+        FF_SECRET = open(_jf, "rb").read().strip()
+    except OSError:
+        FF_SECRET = b"chrono-dev-secret-jangan-dipakai-di-publik"
+TOKEN_TTL = int(os.environ.get("FF_TOKEN_TTL", "86400"))
+# id akun ASLI di rekaman (GetLoginData f1) — beda dari ACCOUNT_ID default.
+# Retag nangkep DUA-DUANYA: 12534902 (rekaman baru) & 12497454 (default lama).
+REC_ACCOUNT = os.environ.get("FF_REC_ACCOUNT", "12534902")
+OLD_ACCOUNTS = {int(ACCOUNT_ID), int(REC_ACCOUNT)}
+# kalau 1, token tanpa tanda tangan sah / kadaluarsa DITOLAK (fallback ke ACCOUNT_ID)
+STRICT_TOKEN = os.environ.get("FF_STRICT_TOKEN", "0") == "1"
 # jangan bekukan waktu di module scope — pakai srv_now() per-request (lihat bawah)
 
 
@@ -46,8 +63,13 @@ def pb_varint(out, n):
             return
 
 
+def pb_key(out, field, wt):
+    """Tulis key protobuf — field >31 butuh varint 2-byte, jadi JANGAN append 1 byte."""
+    pb_varint(out, (field << 3) | wt)
+
+
 def pb_bytes(out, field, b):
-    out.append((field << 3) | 2)
+    pb_key(out, field, 2)
     pb_varint(out, len(b))
     out.extend(b)
 
@@ -57,8 +79,59 @@ def pb_str(out, field, s):
 
 
 def pb_int(out, field, n):
-    out.append((field << 3) | 0)
+    pb_key(out, field, 0)
     pb_varint(out, n)
+
+
+def pb_rewrite_bytes(buf, field, newval):
+    """Ganti (atau sisipkan kalau belum ada) field bytes top-level; sisanya verbatim."""
+    out = bytearray()
+    i = 0
+    done = False
+    while i < len(buf):
+        st = i
+        try:
+            key, i = parse_varint(buf, i)
+        except ValueError:
+            out.extend(buf[st:])
+            break
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            try:
+                _, i = parse_varint(buf, i)
+            except ValueError:
+                out.extend(buf[st:])
+                break
+            if f == field:
+                done = True
+                pb_bytes(out, field, newval)
+            else:
+                out.extend(buf[st:i])
+        elif wt == 2:
+            try:
+                ln, j = parse_varint(buf, i)
+            except ValueError:
+                out.extend(buf[st:])
+                break
+            if j + ln > len(buf):
+                out.extend(buf[st:])
+                break
+            if f == field:
+                done = True
+                pb_bytes(out, field, newval)
+            else:
+                out.extend(buf[st:j + ln])
+            i = j + ln
+        elif wt == 1:
+            out.extend(buf[st:st + 9]); i = st + 9
+        elif wt == 5:
+            out.extend(buf[st:st + 5]); i = st + 5
+        else:
+            out.extend(buf[st:])
+            break
+    if not done and field:
+        pb_bytes(out, field, newval)
+    return bytes(out)
 
 
 AES_KEY = bytes.fromhex("1860a234cf6f8b853df690344be791dd")
@@ -215,28 +288,96 @@ def build_f2(suit, blob, f7, f9):
     return bytes(o)
 
 
-def acct_from_auth(headers):
-    a = headers.get("Authorization", "")
-    tok = a.split("Bearer", 1)[-1].strip()
-    if not tok:
-        return ACCOUNT_ID
+def _decode_tok(tok):
+    """Ambil payload JWT tanpa verifikasi (dipakai cuma buat fallback non-strict)."""
     for part in tok.split("."):
         try:
             pad = part + "=" * (-len(part) % 4)
             d = json.loads(base64.urlsafe_b64decode(pad.replace("-", "+").replace("_", "/")))
             if isinstance(d, dict) and "sub" in d:
-                return str(d["sub"])
+                return d
         except Exception:
             continue
+    return None
+
+
+def acct_from_auth(headers):
+    """Akun pemanggil = `sub` token, TAPI tanda tangan & exp diverifikasi dulu.
+
+    STRICT_TOKEN=1  -> token cacat/kadaluarsa DITOLAK (jatuh ke ACCOUNT_ID).
+    STRICT_TOKEN=0  -> tetap dipakai (mode dev), tapi dicap di log.
+    """
+    a = headers.get("Authorization", "")
+    tok = a.split("Bearer", 1)[-1].strip()
+    if not tok:
+        return ACCOUNT_ID
+    d = verify_token(tok)
+    if d:
+        return str(d["sub"])
+    d = _decode_tok(tok)
+    if d and not STRICT_TOKEN:
+        global _TOKEN_WARNED
+        if not _TOKEN_WARNED:
+            _TOKEN_WARNED = True
+            sys.stderr.write("TOKEN cacat/tanpa-tanda-tangan diterima (STRICT_TOKEN=0): sub=%s\n" % d["sub"])
+        return str(d["sub"])
+    if d:
+        sys.stderr.write("TOKEN cacat DITOLAK (STRICT_TOKEN=1): sub=%s -> %s\n" % (d.get("sub"), ACCOUNT_ID))
     return ACCOUNT_ID
 
 
 def build_login_data(d):
-    # AKUN DIANGGAP 12497454 (sama dengan seluruh canned response) -> balasan
-    # verbatim dari rekaman asli, konsisten penuh, nggak ada mismatch account_id.
+    """LoginData DIREBUILD per akun dari template rekaman terakhir.
+
+    f1 (account_id), f4 (nickname), f23 (server_time) ditimpa sesuai akun.
+    Sisanya verbatim — layout identitas harus persis seperti rekaman."""
     import glob as _g
     fs = sorted(_g.glob(BASE + "/resp-core_GetLoginData-*.bin"))
-    return open(fs[-1], "rb").read()
+    base = open(fs[-1], "rb").read()
+    acct = str(d.get("account_id") or ACCOUNT_ID)
+    out = stamp(base, acct, "GetLoginData")
+    out = out if out is not base else _stamp(base, acct, [(1,)])   # akun == ACCOUNT_ID tetap di-stamp
+    nick = str(d.get("nickname") or ("Player" + acct[-5:]))
+    out = pb_rewrite_bytes(out, 4, nick.encode())          # nickname
+    out = pb_rewrite_int(out, 23, srv_now())               # server_time
+    return out
+
+
+def pb_rewrite_int(buf, field, newval):
+    """Ganti field varint top-level; sisanya verbatim."""
+    out = bytearray()
+    i = 0
+    while i < len(buf):
+        st = i
+        try:
+            key, i = parse_varint(buf, i)
+        except ValueError:
+            out.extend(buf[st:]); break
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            try:
+                _, i = parse_varint(buf, i)
+            except ValueError:
+                out.extend(buf[st:]); break
+            if f == field:
+                pb_int(out, field, int(newval))
+            else:
+                out.extend(buf[st:i])
+        elif wt == 2:
+            try:
+                ln, j = parse_varint(buf, i)
+            except ValueError:
+                out.extend(buf[st:]); break
+            if j + ln > len(buf):
+                out.extend(buf[st:]); break
+            out.extend(buf[st:j + ln]); i = j + ln
+        elif wt == 1:
+            out.extend(buf[st:st + 9]); i = st + 9
+        elif wt == 5:
+            out.extend(buf[st:st + 5]); i = st + 5
+        else:
+            out.extend(buf[st:]); break
+    return bytes(out)
 
 
 _BACKPACK_TPL = None
@@ -647,6 +788,109 @@ def splice_pet_list(tpl, pet_id):
     return bytes(out)
 
 
+def _pb_nested(buf, field):
+    """Ambil isi sub-message pertama pada field tertentu (top-level)."""
+    for f, wt, v in iter_fields(buf):
+        if f == field and wt == 2:
+            return v
+    return None
+
+
+def _patched_nested(buf, field, newval):
+    """Ganti field bytes top-level dgn newval; sisanya verbatim."""
+    return pb_rewrite_bytes(buf, field, newval)
+
+
+def _patch_sub_nick(sub, nick):
+    """Ganti field g3 (nickname) di dalam sub-message player; sisanya verbatim."""
+    return pb_rewrite_bytes(sub, 3, nick.encode())
+
+
+def seed_account(acct, d):
+    """Akun baru dapet COPY template rekaman (loadout/nick), bukan lihat punya
+    akun 12534902. Setelah ini tiap akun punya state sendiri yang bisa diverge."""
+    changed = False
+    if not d.get("loadout_ids"):
+        blob = None
+        ps = CORE_RESP.get("GetPlayerPersonalShow")
+        if ps:
+            f2 = _pb_nested(ps, 2)
+            if f2:
+                f4 = _pb_nested(f2, 4)
+                if f4 and len(f4) >= 30:
+                    blob = f4
+        if blob:
+            ids, i = [], 0
+            try:
+                while i < len(blob):
+                    n, i = parse_varint(blob, i)
+                    ids.append(n)
+            except Exception:
+                ids = []
+            if ids:
+                d["loadout_ids"] = ids
+                changed = True
+    if not d.get("nickname"):
+        d["nickname"] = "Player" + str(acct)[-5:]
+        changed = True
+    if changed:
+        store.save(d)
+    return d
+
+
+def splice_vault(name, data, acct):
+    """Nanam state akun (vault/outfit/pet/nick) ke respons GET sebelum dikirim.
+
+    Multi-akun: tiap akun punya file store sendiri, jadi dua pemain dengan
+    character/pet/emote berbeda HARUS lihat pilihannya masing-masing.
+    Endpoint yang nggak nampung split aman -> dikembalikan verbatim."""
+    if not data:
+        return data
+    try:
+        d = store.load(acct)
+    except Exception:
+        return data
+    if name == "GetPetList":
+        return splice_pet_list(data, d.get("equipped_pet")) or data
+    if name in ("GetPlayerPersonalShow", "LoginGetProfile"):
+        d = seed_account(acct, d)           # tiap akun dapat copy-nya sendiri
+        suit = d.get("equipped_suit") or 102000008
+        blob = d.get("equipped_blob", "")
+        blob = bytes.fromhex(blob) if blob else b""
+        out = rewrite_equipped(data, suit, blob)
+        # nick + loadout blob per akun (kalau akun sudah punya state sendiri)
+        nick = d.get("nickname")
+        ids = d.get("loadout_ids") or []
+        f1 = _pb_nested(out, 1)
+        if f1 and nick:
+            out = _patched_nested(out, 1, _patch_sub_nick(f1, nick))
+        if ids:
+            packed = bytearray()
+            for n in ids:
+                packed.extend(varint_bytes(int(n)))
+            f2 = _pb_nested(out, 2)
+            if f2:
+                # substruktur f2 sendiri: f1=suit f2=? f3=? f4=blob65
+                if name == "GetPlayerPersonalShow":
+                    f2n = _patch_loadout_blob(f2, bytes(packed))
+                    out = _patched_nested(out, 2, f2n)
+                else:
+                    f2n = _patch_login_profile_loadout(f2, bytes(packed))
+                    out = _patched_nested(out, 2, f2n)
+        return out
+    return data
+
+
+def _patch_loadout_blob(f2, packed):
+    """GetPlayerPersonalShow f2.f4 = 65-byte loadout blob."""
+    return pb_rewrite_bytes(f2, 4, packed)
+
+
+def _patch_login_profile_loadout(f2, packed):
+    """LoginGetProfile f2.g2 = 65-byte loadout blob."""
+    return pb_rewrite_bytes(f2, 2, packed)
+
+
 def _ack_ordered(name):
     """Template ack -> list (field, wt, value) TERURUT (repeated field dipertahankan).
 
@@ -827,27 +1071,234 @@ def srv_now():
     return int(time.time())
 
 
-def mint_token():
-    """JWT karangan. Client cuma cek bentuknya, tanda tangan nggak diverifikasi."""
-    t = srv_now()
-    h = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-    p = b64(json.dumps({"sub": ACCOUNT_ID, "iat": t, "exp": t + 86400}).encode())
-    s = b64(b"chrono-local")
-    return f"{h}.{p}.{s}"
+def _b64d(s):
+    return base64.urlsafe_b64decode((s + "=" * (-len(s) % 4)).replace("-", "+").replace("_", "/"))
 
 
-def handoff():
+def mint_token(acct=None, ttl=None):
+    """JWT HS256 asli: header.payload.signature, signature = HMAC-SHA256(FF_SECRET).
+
+    `sub` = account_id sebagai string (client nggak pernah parse angka besar dari JSON
+    float). TTL per-token biar sesi bisa di-expire tanpa restart service."""
     t = srv_now()
-    return json.dumps({
-        "account_id": ACCOUNT_ID,
-        "token": mint_token(),
-        "session_time": t + 86400,
+    sub = str(acct if acct is not None else ACCOUNT_ID)
+    ttl = int(ttl if ttl is not None else TOKEN_TTL)
+    h = b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    p = b64(json.dumps({"sub": sub, "iat": t, "exp": t + ttl}, separators=(",", ":")).encode())
+    sig = b64(hmac.new(FF_SECRET, (h + "." + p).encode(), hashlib.sha256).digest())
+    return h + "." + p + "." + sig
+
+
+def verify_token(tok):
+    """Return payload dict kalau signature + exp valid, None kalau nggak."""
+    parts = tok.split(".")
+    if len(parts) != 3:
+        return None
+    h, p, s = parts
+    want = b64(hmac.new(FF_SECRET, (h + "." + p).encode(), hashlib.sha256).digest())
+    if not hmac.compare_digest(s, want):       # compare_digest: anti timing-leak
+        return None
+    try:
+        d = json.loads(_b64d(p))
+    except Exception:
+        return None
+    if not isinstance(d, dict) or "sub" not in d:
+        return None
+    exp = d.get("exp")
+    if exp is not None and int(exp) < srv_now():     # kadaluarsa -> tolak
+        return None
+    return d
+
+
+def acct_from_auth(headers):
+    """account_id dari token: cuma percaya `sub` kalau signature + exp valid.
+
+    Kalau token cacat: STRICT_TOKEN=1 -> jatuh ke ACCOUNT_ID (tameng default);
+    STRICT_TOKEN=0 -> tetap ambil `sub` mentah (mode kompat lama) supaya
+    client versi lama nggak langsung mati. Log sekali per proses biar keliatan."""
+    global _TOKEN_WARNED
+    a = headers.get("Authorization", "") if hasattr(headers, "get") else ""
+    tok = a.split("Bearer", 1)[-1].strip()
+    if not tok:
+        return ACCOUNT_ID
+    d = verify_token(tok)
+    if d:
+        return str(d["sub"])
+    if not STRICT_TOKEN:
+        for part in tok.split("."):
+            try:
+                dd = json.loads(_b64d(part))
+                if isinstance(dd, dict) and "sub" in dd:
+                    if not _TOKEN_WARNED:
+                        _TOKEN_WARNED = True
+                        sys.stderr.write("TOKEN cacat/tanpa-tanda-tangan diterima (STRICT_TOKEN=0): sub=%s\n" % dd["sub"])
+                    return str(dd["sub"])
+            except Exception:
+                continue
+    if not _TOKEN_WARNED:
+        _TOKEN_WARNED = True
+        sys.stderr.write("TOKEN invalid -> fallback ACCOUNT_ID=%s (set FF_STRICT_TOKEN=1 buat nolak)\n" % ACCOUNT_ID)
+    return ACCOUNT_ID
+
+
+_TOKEN_WARNED = False
+
+
+# --- stamping account_id: PATH-BASED, bukan global replace ----------------------
+# Cuma field yang MEMANG id-diri-sendiri yang ditimpa. ID pemain lain di daftar
+# teman / clan / leaderboard dibiarkan UTUH — kalau semua varint yang kebetulan
+# sama diganti, daftar teman tiap akun bakal korup.
+# Path = rantai nomor field; elemen terakhir = field varint yang diganti.
+SELF_PATHS = {
+    "GetLoginData": [(1,), (35, 1)],
+    "LoginGetProfile": [(2, 1)],
+    "GetPlayerStats": [(1, 1), (2, 1), (3, 1)],
+    "GetPlayerPersonalShow": [(1, 1), (6, 3), (7, 1)],
+    "GetPlayerTCStats": [(1, 1)],
+    "GetPlayerRankingInfo": [(1,)],
+    "GetPlayerRankingSeasonStats": [(1,)],
+    "GetPlayerCSRankingInfoByAccountID": [(1,)],
+    "InitPlayerCSRankingInfo": [(1,)],
+    "GetAccountLifeSeasonStats": [(1,)],
+    "GetClanInfoByClanID": [(4,)],
+    "GetClanMembers": [(1, 1, 1)],
+    "GetAccountInfoByAccountID": [(1,)],
+    "GetFriend": [(1, 1), (1, 45, 1)],
+    "Leaderboard": [(2, 1), (2, 3, 1, 1), (2, 3, 2, 1)],
+}
+
+
+def _stamp(buf, acct, pats):
+    out = bytearray()
+    i = 0
+    n = len(buf)
+    while i < n:
+        st = i
+        try:
+            key, i = parse_varint(buf, i)
+        except ValueError:
+            out.extend(buf[st:]); break
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            try:
+                v, i = parse_varint(buf, i)
+            except ValueError:
+                out.extend(buf[st:]); break
+            if v in OLD_ACCOUNTS and any(len(p) == 1 and p[0] == f for p in pats):
+                pb_varint(out, key)
+                pb_varint(out, int(acct))
+            else:
+                out.extend(buf[st:i])
+        elif wt == 2:
+            try:
+                ln, j = parse_varint(buf, i)
+            except ValueError:
+                out.extend(buf[st:]); break
+            if j + ln > n:
+                out.extend(buf[st:]); break
+            sub = buf[j:j + ln]
+            i = j + ln
+            inner = [p[1:] for p in pats if len(p) > 1 and p[0] == f]
+            if inner and _has_old_account_id(sub):
+                sub = _stamp(sub, acct, inner)
+            pb_varint(out, key)
+            pb_varint(out, len(sub))
+            out.extend(sub)
+        elif wt == 1:
+            out.extend(buf[st:st + 9]); i = st + 9
+        elif wt == 5:
+            out.extend(buf[st:st + 5]); i = st + 5
+        else:
+            out.extend(buf[st:]); break
+    return bytes(out)
+
+
+def stamp(buf, acct, name=None):
+    """Timpa account_id milik-akun-ini sesuai endpoint. Endpoint yang nggak
+    masuk tabel (friend/clan/leaderboard) -> verbatim, nggak disentuh."""
+    if not buf:
+        return buf
+    pats = SELF_PATHS.get(name or "")
+    if not pats:
+        return buf
+    try:
+        if not _has_old_account_id(buf):
+            return buf
+        return _stamp(buf, acct, pats)
+    except Exception as ex:
+        sys.stderr.write("STAMP %s gagal (%s) -> verbatim\n" % (name, ex))
+        return buf
+
+
+def _has_old_account_id(buf, depth=8):
+    """Cek cepat: ada varint == salah satu OLD_ACCOUNTS di dalam buf?"""
+    if depth <= 0:
+        return False
+    i = 0
+    while i < len(buf):
+        st = i
+        try:
+            key, i = parse_varint(buf, i)
+        except ValueError:
+            return False
+        wt = key & 7
+        if wt == 0:
+            try:
+                v, i = parse_varint(buf, i)
+            except ValueError:
+                return False
+            if v in OLD_ACCOUNTS:
+                return True
+        elif wt == 2:
+            try:
+                ln, i = parse_varint(buf, i)
+            except ValueError:
+                return False
+            if i + ln > len(buf):
+                return False
+            if _has_old_account_id(buf[i:i + ln], depth - 1):
+                return True
+            i += ln
+        elif wt == 1:
+            i += 8
+        elif wt == 5:
+            i += 4
+        else:
+            return False
+    return False
+
+
+def stamp_old_removed():
+    pass
+
+
+def session_payload(token=None, acct=None):
+    """Payload /chrono/session + handoff — token & session_time dari token yang SAMA,
+    biar nggak ada dua token beda isi dalam satu login."""
+    t = srv_now()
+    tok = token or mint_token(acct)
+    exp = t + TOKEN_TTL
+    try:
+        d = verify_token(tok)
+        if d and d.get("exp"):
+            exp = int(d["exp"])
+    except Exception:
+        pass
+    return {
+        "account_id": str(acct or ACCOUNT_ID),
+        "token": tok,
+        "session_time": exp,
         "vip_time": 0,
         "server_time": t,
-    }, separators=(",", ":"))
+    }
 
 
-LOGIN_HTML = """<!doctype html><meta charset=utf-8>
+def handoff(acct=None):
+    """handoff = payload /chrono/session (satu token, satu account_id)."""
+    return json.dumps(session_payload(acct=acct), separators=(",", ":"))
+
+
+LOGIN_HTML_TMPL = """<!doctype html><meta charset=utf-8>
 <title>CHRONO</title>
 <style>body{background:#111;color:#ddd;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0}
 b{color:#D4A548}</style>
@@ -856,7 +1307,12 @@ b{color:#D4A548}</style>
 const h = %s;
 location.replace("/chrono/complete?handoff=" + encodeURIComponent(h));
 </script>
-""" % (ACCOUNT_ID, json.dumps(handoff()))
+"""
+
+
+def login_html(acct=None):
+    acct = str(acct or ACCOUNT_ID)
+    return LOGIN_HTML_TMPL % (acct, json.dumps(handoff(acct)))
 
 
 class H(BaseHTTPRequestHandler):
@@ -936,10 +1392,8 @@ class H(BaseHTTPRequestHandler):
             if base in ("/chrono/consent", "/chrono/logout"):
                 return self.send(200, json.dumps({"ok": True, "code": 0}))
             if base == "/chrono/session":
-                _t = srv_now()
-                return self.send(200, json.dumps({"ok": True, "account_id": ACCOUNT_ID,
-                                    "token": mint_token(), "session_time": _t + 86400,
-                                    "vip_time": 0, "server_time": _t}))
+                acct = acct_from_auth(self.headers)
+                return self.send(200, json.dumps(session_payload(acct=acct)))
             if self.path.startswith("/login/"):
                 return self.login_answer(body)
             if self.path.startswith("/core/"):
@@ -947,10 +1401,12 @@ class H(BaseHTTPRequestHandler):
                 acct = acct_from_auth(self.headers)
                 if name == "GetLoginData":
                     d = store.touch(acct)
+                    d = seed_account(acct, d)
                     data = build_login_data(d)
                     sys.stderr.write("SELFCORE GetLoginData acct=%s nick=%s\n" % (acct, d["nickname"]))
                 elif name == "GetBackpack":
                     d = store.touch(acct)
+                    d = seed_account(acct, d)
                     data = build_backpack(d)
                     open(BASE + "/change.log", "a").write("%s BACKPACK acct=%s suit=%d\n" % (int(time.time()), acct, d.get("equipped_suit")))
                     sys.stderr.write("SELFCORE GetBackpack acct=%s -> %d byte\n" % (acct, len(data)))
@@ -968,15 +1424,22 @@ class H(BaseHTTPRequestHandler):
                     data = rewrite_equipped(canned, suit, blob) if canned else canned
                     sys.stderr.write("SELFCORE %s -> %d byte (equipped injected)\n" % (name, len(data)))
                 elif name == "ChangeClothes":
+                    # GET tanpa body itu probe/scan — jangan crash-koneksi.
+                    # Mutasi asli datang sebagai POST ber-body (lihat do_POST).
                     d = store.load(acct)
-                    plain = aes_decrypt(body)
-                    suit, blob = parse_changeclothes(plain)
-                    if suit:
-                        d["equipped_suit"] = suit
-                    if blob:
-                        d["equipped_blob"] = blob.hex()
-                    store.save(d)
-                    data = build_changeclothes_ack(d["equipped_suit"], bytes.fromhex(d["equipped_blob"]))
+                    try:
+                        plain = aes_decrypt(body) if body else b""
+                        if plain:
+                            suit, blob = parse_changeclothes(plain)
+                            if suit:
+                                d["equipped_suit"] = suit
+                            if blob:
+                                d["equipped_blob"] = blob.hex()
+                            store.save(d)
+                    except Exception as ex:
+                        sys.stderr.write("ChangeClothes acct=%s body invalid (%s)\n" % (acct, ex))
+                    blob_b = bytes.fromhex(d.get("equipped_blob") or "")
+                    data = build_changeclothes_ack(d.get("equipped_suit", 102000008), blob_b)
                     open(BASE + "/change.log", "a").write("%s acct=%s suit=%d blob=%s\n" % (int(time.time()), acct, d["equipped_suit"], d["equipped_blob"][:16]))
                 elif name in ("ChooseSlots", "ChooseEmote", "ChooseShow", "SelectProfile", "SelectPet",
                        "EquipSkill", "ChooseLoadout", "ChooseBanner", "ChooseHeadPic"):
@@ -1056,6 +1519,11 @@ class H(BaseHTTPRequestHandler):
                     if data is None:
                         data = b""
                     sys.stderr.write("SELFCORE %s acct=%s -> %d byte\n" % (name, acct, len(data)))
+                # --- multi-akun: ID di respons HARUS milik akun yang minta, dan
+                # vault/outfit yang dibaca client harus nanam state akun ini,
+                # bukan verbatim milik akun rekaman ---
+                data = stamp(data, acct, name)
+                data = splice_vault(name, data, acct)
                 return self.send(200, data, "application/octet-stream")
 
         if PROXY and (self.path.startswith("/login/") or self.path.startswith("/core/") or self.path.startswith("/chrono/")):
@@ -1069,6 +1537,25 @@ class H(BaseHTTPRequestHandler):
 
     def login_answer(self, body):
         open(BASE + "/last-login.bin", "wb").write(body)
+        # --- multi-akun: akun diambil dari LoginReq itu sendiri -------------
+        # f22 = account_id (string) — identitas yang dipakai client saat login;
+        # f1 = account_id (int64) cadangan. Kalau nggak kebaca -> ACCOUNT_ID.
+        acct = ACCOUNT_ID
+        try:
+            plain = aes_decrypt(body)
+            f22 = f1i = None
+            for f, wt, v in iter_fields(plain):
+                if f == 22 and wt == 2 and v.isdigit():
+                    f22 = v.decode()
+                elif f == 1 and wt == 0 and 100000 <= v < 10 ** 12:
+                    f1i = str(v)
+            acct = f22 or f1i or ACCOUNT_ID
+        except Exception as ex:
+            sys.stderr.write("LOGIN body nggak kebaca (%s) -> acct=%s\n" % (ex, acct))
+        d = store.touch(acct)                        # file akun ini kebikin di sini
+        if d.get("nickname", "").startswith("Player") or not d.get("nickname"):
+            d["nickname"] = "Player" + str(acct)[-5:]
+            store.save(d)
         out = bytearray()
         def v(f, n):
             out.append((f << 3) | 0)
@@ -1089,10 +1576,10 @@ class H(BaseHTTPRequestHandler):
                 if not v_len:
                     break
             out.extend(b)
-        v(1, int(ACCOUNT_ID)); s_(2, "ID"); s_(3, "ID"); s_(4, "ID"); s_(5, "")
-        s_(6, "ID"); s_(7, "ID"); s_(8, mint_token()); v(9, 86398)
+        v(1, int(acct)); s_(2, "ID"); s_(3, "ID"); s_(4, "ID"); s_(5, "")
+        s_(6, "ID"); s_(7, "ID"); s_(8, mint_token(acct)); v(9, 86398)
         s_(10, "https://" + HOST + "/core"); v(11, 0); v(12, 0)
-        sys.stderr.write("LOGIN -> %d byte\n" % len(out))
+        sys.stderr.write("LOGIN acct=%s -> %d byte, token sub=%s\n" % (acct, len(out), acct))
         self.send(200, bytes(out), "application/octet-stream")
 
     def rewrite_core_url(self, data):
@@ -1217,7 +1704,7 @@ class H(BaseHTTPRequestHandler):
         elif (p.startswith("/chrono/") or p.startswith("/core/")) and REALLOGIN:
             return self.proxy_get()
         elif p == "/chrono/login":
-            self.send(200, LOGIN_HTML, "text/html; charset=utf-8")
+            self.send(200, login_html(), "text/html; charset=utf-8")
         elif p == "/chrono/complete":
             self.send(200, "<h1>ok</h1>", "text/html; charset=utf-8")
         elif p == "/apk":
