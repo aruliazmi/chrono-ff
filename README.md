@@ -150,20 +150,19 @@ python3 pbdump.py         # pretty-print protobuf tanpa schema
 - [ ] Peta/matchmaking server belum ada
 - [ ] Anti-cheat (`libanogs.so`) belum dilewati
 
-**Tooling belum**
-- [ ] CLEO script "spawn gun" (request lama, belum digarap)
-
 ---
 
 ## Yang tidak di-commit
 
-Binary pingin tetap di luar git (ukuran + lisensi):
+Binary yang sengaja di luar git (ukuran + lisensi):
 
 - **APK klien** (~710 MB + `.obb`) — nggak ikut, dan nggak bisa dishare
 - **canned response mentah non-core** (`resp-<ts>-*.bin`) — bisa direkam sendiri
   dengan jalankan `PROXY=1` sekali
 - **`ca/*.key`, `chrono.keystore`** — rahasia, di-`.gitignore`
 - `libil2cpp-1.56.1-armv7.zip`, `classes.dex`, output tool il2cpp — turunan, bisa di-regenerate
+- **tool pihak ketiga** (`Il2CppDumper` dari Perfare — `.exe`/`.dll` + script
+  Ghidra/IDA) — bukan kode proyek ini, download sendiri dari repo Perfare
 
 Canned response `/core/*` yang bikin server jalan **DI-commit** (5 MB) — kalau
 nggak ada, self-host cuma balikin body kosong.
@@ -181,14 +180,16 @@ replay.py        replay request mutasi + dump ack
 pbdump.py        pretty-print protobuf tanpa schema
 ffsrv.py         listener game port (log frame mentah)
 gen_proto.py     types.json il2cpp -> .proto
+aes.js/aes2.js   Frida: tangkap key + IV AES dari il2cpp
+dump-*.js        Frida: dump libil2cpp.so / global-metadata.dat dari memory
 ff.proto         skema protobuf (2.070 message)
 schema.txt       dump schema il2cpp
+types.json       dump tipe il2cpp (input gen_proto.py)
 urls.json        endpoint API + server asli
 CHRONO-MAP.md    peta bootstrap & auth
 CRYPTO.md        skema enkripsi body + detail MajorLogin
 PITFALLS.md      jebakan yang sudah kena (baca sebelum ngedit)
 ca/              contoh CA + server cert (key di-.gitignore)
-dumper/          Il2CppDumper + script Ghidra/IDA
 jk/sources/      decompile Java bootstrap
 minisrc/smali/   38 smali com/kstudio/bootstrap
 resp-core_*.bin  268 canned response /core/*
@@ -197,4 +198,5 @@ chrono.service   contoh unit systemd
 
 ## Kredit
 
-Hasil bongkar `chrono.apk` + server K Studio. Tool dumper il2cpp: Perfare.
+Hasil bongkar `chrono.apk` + server K Studio. Dump il2cpp pakai
+[Il2CppDumper](https://github.com/Perfare/Il2CppDumper) (Perfare).

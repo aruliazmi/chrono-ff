@@ -23,23 +23,24 @@ minisrc/build/
 minisrc/original/AndroidManifest.xml
 
 # --- sampah build tool lain / non-FF ---
-dumper/Il2CppDumper.exe
-dumper/Il2CppDumper.dll
-dumper/Mono.Cecil*.dll
+dumper/
 manifest.json
 ub.html
 mf.html
 classes.dex
 il2cppdumper.zip
 libil2cpp-*.zip
+# duplikat .gz (isinya sama dengan versi polos yang di-commit)
+*.gz
 
-# --- file yang bukan bagian proyek ini ---
+# --- file yang bukan bagian proyek ini (kontaminasi proyek lain) ---
 tsun.py
 api.json
-types.json
 md_header.py
 md_types.py
 xref.py
+req.txt
+proto.txt
 
 # --- runtime / log ---
 nohup.out
