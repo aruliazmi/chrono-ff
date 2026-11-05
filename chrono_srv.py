@@ -1299,20 +1299,482 @@ def handoff(acct=None):
 
 
 LOGIN_HTML_TMPL = """<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
 <title>CHRONO</title>
-<style>body{background:#111;color:#ddd;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0}
-b{color:#D4A548}</style>
-<div>masuk sebagai <b>%s</b>...</div>
+<style>
+body{background:#0d0f14;color:#e6e6e6;font-family:system-ui;padding:24px;margin:0;display:flex;justify-content:center}
+.wrap{width:100%;max-width:380px}
+h1{color:#D4A548;font-size:22px;text-align:center;margin:0 0 4px}
+.sub{color:#8a93a3;font-size:12px;text-align:center;margin-bottom:6px}
+.tabs{display:flex;gap:8px;margin-top:12px}
+.tabs button{flex:1;background:#262c39;color:#e6e6e6;border:0;border-radius:8px;padding:11px;font-size:14px;font-weight:600}
+.tabs button.on{background:#D4A548;color:#111}
+.card{background:#161a22;border:1px solid #262c39;border-radius:12px;padding:16px;margin-top:10px}
+input{width:100%;box-sizing:border-box;background:#0d0f14;border:1px solid #2a3140;color:#e6e6e6;border-radius:8px;padding:11px;margin:6px 0;font-size:15px}
+button.act{width:100%;background:#D4A548;color:#111;border:0;border-radius:8px;padding:12px;font-size:15px;font-weight:700;margin-top:6px}
+.msg{color:#ff6b6b;font-size:13px;text-align:center;min-height:16px;margin-top:8px}
+</style>
+<div class=wrap>
+<h1>CHRONO</h1>
+<div class=sub>Free Fire private server</div>
+<div class=tabs>
+ <button id=tab-login class=on onclick="show('login')">Login</button>
+ <button id=tab-reg onclick="show('reg')">Register</button>
+</div>
+<div id=login class=card>
+ <input id=l-id inputmode=numeric placeholder="Account ID (angka)">
+ <input id=l-pw type=password placeholder="Password">
+ <button class=act onclick="doLogin()">Masuk</button>
+</div>
+<div id=reg class=card style="display:none">
+ <input id=r-id inputmode=numeric placeholder="Account ID (angka, unik)">
+ <input id=r-nick placeholder="Nickname">
+ <input id=r-pw type=password placeholder="Password">
+ <button class=act onclick="doReg()">Daftar</button>
+</div>
+<div class=msg id=msg></div>
+</div>
 <script>
-const h = %s;
-location.replace("/chrono/complete?handoff=" + encodeURIComponent(h));
+function msg(t){document.getElementById("msg").textContent=t;}
+function show(t){
+ document.getElementById("login").style.display=(t==="login")?"":"none";
+ document.getElementById("reg").style.display=(t==="reg")?"":"none";
+ document.getElementById("tab-login").className=(t==="login")?"on":"";
+ document.getElementById("tab-reg").className=(t==="reg")?"on":"";
+}
+async function done(resp){
+ if(!resp.ok){ msg(await resp.text()); return; }
+ const h=await resp.text();
+ location.replace("/chrono/complete?handoff="+encodeURIComponent(h));
+}
+async function post(url,body){
+ return await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+}
+async function doLogin(){
+ const id=document.getElementById("l-id").value.trim();
+ const pw=document.getElementById("l-pw").value;
+ if(!id||!pw){msg("isi ID & password");return;}
+ msg("");
+ try{ await done(await post("/chrono/login",{user_id:id,password:pw})); }catch(e){msg("gagal: "+e);}
+}
+async function doReg(){
+ const id=document.getElementById("r-id").value.trim();
+ const nick=document.getElementById("r-nick").value.trim();
+ const pw=document.getElementById("r-pw").value;
+ if(!id||!pw){msg("isi ID & password");return;}
+ msg("");
+ try{ await done(await post("/chrono/register",{user_id:id,nickname:nick,password:pw})); }catch(e){msg("gagal: "+e);}
+}
 </script>
 """
 
 
 def login_html(acct=None):
-    acct = str(acct or ACCOUNT_ID)
-    return LOGIN_HTML_TMPL % (acct, json.dumps(handoff(acct)))
+    # Form login + register (multi-akun): sub-nya login/register di do_POST.
+    return LOGIN_HTML_TMPL
+
+
+# ============================================================================
+# SOCIAL LAYER — friend / clan / mail, semua per-akun (multi-akun sejati).
+# Donor entry diambil dari canned persis (struktur byte-clone), cuma field
+# account_id + nickname yang ditimpa. ID pemain LAIN di daftar dibiarin utuh.
+# ============================================================================
+
+def _donor_social(endpoint):
+    """Ambil sub-message pertama dari canned (template byte-for-byte)."""
+    b = CORE_RESP.get(endpoint) or b""
+    for f, wt, v in iter_fields(b):
+        if f == 1 and wt == 2:
+            return v
+    return None
+
+
+def _clone_account_entry(entry, acct, nick):
+    """Clone satu entry account-info; timpa field 1 (id) + field 3 (nick),
+    sisanya verbatim (banner/rank/stats/headpic/role tetep template)."""
+    out = bytearray()
+    for f, wt, v in iter_fields(entry):
+        if f == 1 and wt == 0:
+            pb_int(out, 1, int(acct))
+        elif f == 3 and wt == 2:
+            pb_str(out, 3, (nick or "Player" + str(acct)[-5:]))
+        elif f == 45 and wt == 2:          # sub-stats: f1 = account_id
+            sub = bytearray()
+            for g, gwt, gv in iter_fields(v):
+                if g == 1 and gwt == 0:
+                    pb_int(sub, 1, int(acct))
+                elif gwt == 0:
+                    pb_int(sub, g, gv)
+                elif gwt == 2:
+                    pb_bytes(sub, g, gv)
+            pb_bytes(out, 45, bytes(sub))
+        elif wt == 0:
+            pb_int(out, f, v)
+        elif wt == 2:
+            pb_bytes(out, f, v)
+    return bytes(out)
+
+
+def _packed_ids(ids):
+    o = bytearray()
+    for n in ids:
+        o.extend(varint_bytes(int(n)))
+    return bytes(o)
+
+
+# --- friend ---------------------------------------------------------------
+
+def build_get_friend(acct):
+    """GetFriend: f1 = repeated friend entry (clone donor per teman)."""
+    d = store.load(acct)
+    donor = _donor_social("GetFriend")
+    out = bytearray()
+    if donor:
+        for fid in d.get("friends") or []:
+            e = _clone_account_entry(donor, fid, store.nick(fid))
+            pb_bytes(out, 1, e)
+    return bytes(out)
+
+
+def build_get_friend_ids(acct):
+    d = store.load(acct)
+    ids = [int(x) for x in (d.get("friends") or [])]
+    if not ids:
+        return b""
+    out = bytearray()
+    pb_bytes(out, 1, _packed_ids(ids))
+    return bytes(out)
+
+
+def build_friend_request_list(acct):
+    """GetFriendRequestList: f1 = repeated account_info entry peminta."""
+    d = store.load(acct)
+    donor = _donor_social("GetFriend")
+    out = bytearray()
+    if donor:
+        for fid in d.get("friend_requests_in") or []:
+            e = _clone_account_entry(donor, fid, store.nick(fid))
+            pb_bytes(out, 1, e)
+    return bytes(out)
+
+
+def build_blocked(acct):
+    d = store.load(acct)
+    ids = [int(x) for x in (d.get("blocked") or [])]
+    if not ids:
+        return b""
+    out = bytearray()
+    pb_bytes(out, 1, _packed_ids(ids))
+    return bytes(out)
+
+
+def build_recommended(acct):
+    # saran teman = global (bot); kembalikan canned verbatim — bukan state akun.
+    return CORE_RESP.get("GetRecommendedFriend", b"")
+
+
+def build_platform_profile(acct):
+    d = store.load(acct)
+    o = bytearray()
+    pb_str(o, 1, "189263")
+    pb_int(o, 2, 4)
+    pb_str(o, 3, "CHRONO" + str(acct))
+    pb_bytes(o, 4, b"")
+    return bytes(o)
+
+
+# --- mail -----------------------------------------------------------------
+
+def _welcome_mail(acct):
+    t = srv_now()
+    return {
+        "mail_id": 1,
+        "type": "",
+        "title": "Welcome to CHRONO Project",
+        "content": "Selamat datang, player " + store.nick(acct),
+        "sender_id": 0,
+        "sender_nick": "CHRONO Project",
+        "receive_time": t,
+        "status": "",
+        "action_type": 1,
+    }
+
+
+def _bval(v):
+    """Normalisasi nilai bytes: str/None -> bytes (menerima bentuk hex lama)."""
+    if v is None:
+        return b""
+    if isinstance(v, bytes):
+        return v
+    if isinstance(v, str):
+        try:
+            return bytes.fromhex(v) if v else b""
+        except ValueError:
+            return v.encode()
+    return str(v).encode()
+
+
+def build_mail_list(acct):
+    d = store.load(acct)
+    mails = d.get("mail") or []
+    if not mails:
+        mails = [_welcome_mail(acct)]
+        d["mail"] = mails
+        store.save(d)
+    out = bytearray()
+    for m in mails:
+        e = bytearray()
+        pb_int(e, 1, int(m.get("mail_id", 0)))
+        pb_bytes(e, 2, _bval(m.get("type")))
+        pb_str(e, 3, m.get("title") or "")
+        # f4 content: sub-message (kosong = ok, client render title aja)
+        pb_bytes(e, 4, b"")
+        # f5 sender_info: msg {1: sender_id, 2: sender_nick}
+        s = bytearray()
+        pb_int(s, 1, int(m.get("sender_id", 0)))
+        pb_str(s, 2, m.get("sender_nick") or "")
+        pb_bytes(e, 5, bytes(s))
+        pb_int(e, 7, int(m.get("receive_time", srv_now())))
+        pb_bytes(e, 8, _bval(m.get("status")))
+        pb_int(e, 9, 1)
+        pb_int(e, 10, int(m.get("action_type", 1)))
+        pb_bytes(out, 1, bytes(e))
+    return bytes(out)
+
+
+def read_mail(acct, body):
+    d = store.load(acct)
+    try:
+        plain = aes_decrypt(body) if body else b""
+    except Exception:
+        plain = body
+    ids = []
+    for f, wt, v in iter_fields(plain):
+        if f == 1 and wt == 2:
+            ii = 0
+            while ii < len(v):
+                try:
+                    x, ii = parse_varint(v, ii)
+                    ids.append(x)
+                except Exception:
+                    break
+        elif f == 1 and wt == 0:
+            ids.append(v)
+    for m in d.get("mail") or []:
+        if m.get("mail_id") in ids:
+            m["status"] = "01"
+    store.save(d)
+    # ReadMailRes: f1 rewards, f2 exchangedAwards — kosong (no rewards).
+    out = bytearray()
+    pb_bytes(out, 1, b"")
+    pb_bytes(out, 2, b"")
+    return bytes(out)
+
+
+# --- clan -----------------------------------------------------------------
+
+def _clan_info_msg(clan):
+    o = bytearray()
+    pb_int(o, 1, int(clan["clan_id"]))
+    pb_str(o, 2, clan.get("clan_name") or "")
+    pb_int(o, 3, int(clan.get("create_at", srv_now())))
+    pb_int(o, 4, int(clan.get("captain_id", 0)))
+    pb_int(o, 5, int(clan.get("clan_level", 1)))
+    pb_int(o, 6, int(clan.get("capacity", 20)))
+    pb_int(o, 7, int(clan.get("member_num", len(clan.get("members") or []))))
+    pb_int(o, 8, int(clan.get("entry_level", 1)))
+    pb_int(o, 9, int(clan.get("entry_type", 0)))
+    pb_bytes(o, 10, b"")
+    pb_str(o, 11, clan.get("announcement") or "")
+    pb_str(o, 12, clan.get("slogan") or "")
+    pb_str(o, 13, clan.get("region") or "ID")
+    pb_str(o, 14, json.dumps({"extended_times": 0}))
+    pb_str(o, 15, "[]")
+    pb_int(o, 16, 0)
+    pb_int(o, 17, 0)
+    pb_int(o, 18, 0)
+    pb_int(o, 19, 0)
+    pb_int(o, 20, 0)
+    pb_int(o, 21, 3)
+    pb_int(o, 22, 0)
+    pb_int(o, 23, 0)
+    return bytes(o)
+
+
+def build_clan_info(clan):
+    return _clan_info_msg(clan)
+
+
+def build_clan_members(clan):
+    """GetClanMembers: f1 = wrapper { f1=repeated member entry, f3=clan_id,
+    f4=member_num, f5=ts, f6=region, f7/8/9=0 }."""
+    # donor = member entry (f1 dalam wrapper), bukan wrapper-nya sendiri
+    donor = None
+    w = _donor_social("GetClanMembers")        # wrapper msg(142)
+    if w:
+        for f, wt, v in iter_fields(w):
+            if f == 1 and wt == 2:
+                donor = v
+                break
+    wrap = bytearray()
+    for mid in clan.get("members") or []:
+        if donor:
+            e = _clone_account_entry(donor, mid, store.nick(mid))
+        else:
+            e = bytearray()
+            pb_int(e, 1, int(mid))
+            pb_str(e, 3, store.nick(mid))
+        pb_bytes(wrap, 1, e)
+    pb_int(wrap, 3, int(clan["clan_id"]))
+    pb_int(wrap, 4, len(clan.get("members") or []))
+    pb_int(wrap, 5, int(clan.get("create_at", srv_now())))
+    pb_str(wrap, 6, clan.get("region") or "ID")
+    pb_int(wrap, 7, 0); pb_int(wrap, 8, 0); pb_int(wrap, 9, 0)
+    out = bytearray()
+    pb_bytes(out, 1, bytes(wrap))
+    return bytes(out)
+
+
+def build_random_clans(acct):
+    """RandomClanList: kembalikan canned (klan contoh) + klan buatan kita."""
+    canned = CORE_RESP.get("GetRandomClanList", b"")
+    clans = store.clan_load_all()
+    out = bytearray(canned) if canned else bytearray()
+    for cid in sorted(clans, key=int):
+        c = clans[cid]
+        pb_bytes(out, 1, _clan_info_msg(c))
+    return bytes(out)
+
+
+def build_platform_friends(acct):
+    # tanpa linkage platform -> kosong valid
+    return b""
+
+
+def parse_clan_id_req(body):
+    """Request clan: f1 bisa varint (clan_id) atau bytes (packed)."""
+    try:
+        plain = aes_decrypt(body) if body else b""
+    except Exception:
+        plain = body
+    for f, wt, v in iter_fields(plain):
+        if f == 1:
+            if wt == 0:
+                return int(v)
+            if wt == 2:
+                ii = 0
+                while ii < len(v):
+                    try:
+                        x, ii = parse_varint(v, ii)
+                        return int(x)
+                    except Exception:
+                        break
+    return 0
+
+
+def parse_create_clan(body):
+    """CreateClanReq: f1=nama (str), f2=captain, f3=announcement, f4=slogan."""
+    try:
+        plain = aes_decrypt(body) if body else b""
+    except Exception:
+        plain = body
+    req = {}
+    for f, wt, v in iter_fields(plain):
+        if wt == 2:
+            try:
+                req[f] = v.decode()
+            except Exception:
+                req[f] = v
+        elif wt == 0:
+            req[f] = v
+    return req
+
+
+def _safe_plain(body):
+    """Dekripsi body kalau bisa, else balikin mentah (anti-crash)."""
+    try:
+        return aes_decrypt(body) if body else b""
+    except Exception:
+        return body
+
+
+def _ok_json():
+    return json.dumps({"ok": True, "code": 0}).encode()
+
+
+def _friend_target(body, self_acct):
+    """Target add/remove friend: f2 (addee) kalau != self, else f1."""
+    plain = _safe_plain(body)
+    f1 = f2 = None
+    for f, wt, v in iter_fields(plain):
+        if f == 1:
+            f1 = v
+        elif f == 2:
+            f2 = v
+    cand = f2 if f2 is not None and str(f2) != str(self_acct) else f1
+    return cand
+
+
+# --- isi endpoint yang rekaman-nya kosong (b"") -> respons protobuf valid -----
+# Map: endpoint -> builder. Semua "Get*" balas struktur sesuai schema (field
+# optional bytes kosong / bool false / int64 waktu), bukan b"" polos, biar
+# client parse jadi "empty list" bukan "field absent / error".
+
+def build_empty_res(name):
+    o = bytearray()
+    if name == "GetFestivalAttendanceInfo":
+        pb_bytes(o, 1, b"")                    # attendance
+        pb_int(o, 2, 0)                        # is_signed_today = false
+        pb_bytes(o, 3, b""); pb_bytes(o, 4, b""); pb_bytes(o, 5, b"")
+        pb_int(o, 6, srv_now())                # start_time
+        pb_int(o, 7, srv_now() + 86400 * 7)    # end_time
+        pb_int(o, 8, 0)                        # is_in_attendance_time = false
+        pb_bytes(o, 9, b""); pb_bytes(o, 10, b"")
+    elif name == "GetLinkageActivityInfo":
+        pb_bytes(o, 1, b"")                    # day
+        pb_int(o, 2, 0)                        # activity_id
+        pb_int(o, 3, 0)                        # activity_type
+        pb_bytes(o, 4, b""); pb_bytes(o, 5, b""); pb_bytes(o, 6, b"")
+        pb_bytes(o, 7, b""); pb_bytes(o, 8, b"")
+        pb_bytes(o, 9, b""); pb_bytes(o, 10, b"")
+    elif name == "GetLimitedEventOpenInfo":
+        pb_int(o, 1, 0)                        # open_infos = false
+        pb_bytes(o, 2, b"")                    # cdns
+    elif name == "GetPayBundleWindowDesc":
+        pb_bytes(o, 1, b"")                    # pay_bundle_windows
+        pb_int(o, 2, srv_now())                # next_refresh_time
+    elif name == "GetBingoRewardsInfo":
+        pb_bytes(o, 1, b"")                    # rewards
+        pb_bytes(o, 2, b"")                    # init_awards
+    elif name == "GetClanLuckyBagsInfo":
+        pb_bytes(o, 1, b"")                    # lucky_bags
+        pb_bytes(o, 2, b"")                    # draws
+    elif name == "GetVeteranTaskDesc":
+        pb_bytes(o, 1, b"")                    # task_descs
+        pb_bytes(o, 2, b"")                    # big_prize
+        pb_int(o, 3, 0)                        # veteran_expire_time
+    elif name in ("ActivityTrigger", "SelectPetSkill", "SelectPetSkin"):
+        return b""                             # request mutasi / trigger: no body
+    else:
+        # default: field 1 = bytes kosong (GetAccountSubscriptions, GetClanNews,
+        # GetClanApplicantListByClanID, GetDiscountStore, GetExchangeStore,
+        # GetInstallmentItems, GetInstallmentStore, GetManualAllMapRewardStates,
+        # GetManualAllWeaponRewardStates, GetMatchStatsHistory,
+        # GetNewPlayerLevelUpTaskInfo, GetSubscribeStore)
+        pb_bytes(o, 1, b"")
+    return bytes(o)
+
+
+EMPTY_RES_ENDPOINTS = {
+    "ActivityTrigger", "GetAccountSubscriptions", "GetBingoRewardsInfo",
+    "GetClanApplicantListByClanID", "GetClanLuckyBagsInfo", "GetClanNews",
+    "GetDiscountStore", "GetExchangeStore", "GetFestivalAttendanceInfo",
+    "GetInstallmentItems", "GetInstallmentStore", "GetLimitedEventOpenInfo",
+    "GetLinkageActivityInfo", "GetManualAllMapRewardStates",
+    "GetManualAllWeaponRewardStates", "GetMatchStatsHistory",
+    "GetNewPlayerLevelUpTaskInfo", "GetPayBundleWindowDesc", "GetSubscribeStore",
+    "GetVeteranTaskDesc", "SelectPetSkill", "SelectPetSkin",
+}
 
 
 class H(BaseHTTPRequestHandler):
@@ -1391,6 +1853,10 @@ class H(BaseHTTPRequestHandler):
             base = self.path.split("?")[0]
             if base in ("/chrono/consent", "/chrono/logout"):
                 return self.send(200, json.dumps({"ok": True, "code": 0}))
+            if base == "/chrono/register":
+                return self.webview_register(body)
+            if base == "/chrono/login":
+                return self.webview_login(body)
             if base == "/chrono/session":
                 acct = acct_from_auth(self.headers)
                 return self.send(200, json.dumps(session_payload(acct=acct)))
@@ -1514,6 +1980,124 @@ class H(BaseHTTPRequestHandler):
                         data = CORE_RESP.get(name, b"")
                     open(BASE + "/change.log", "a").write("%d %s acct=%s id=%s\n" % (int(time.time()), name, acct, m_id))
                     sys.stderr.write("SELFCORE %s acct=%s id=%s -> ack %dB body=%s\n" % (name, acct, m_id, len(data), plain.hex()[:40]))
+                elif name == "GetFriend":
+                    data = build_get_friend(acct)
+                elif name == "GetFriendIDs":
+                    data = build_get_friend_ids(acct)
+                elif name == "GetFriendRequestList":
+                    data = build_friend_request_list(acct)
+                elif name in ("GetBlockList", "GetBlockedIDs"):
+                    data = build_blocked(acct)
+                elif name == "GetRecommendedFriend":
+                    data = build_recommended(acct)
+                elif name in ("GetPlatformFriends", "GetPlatformFriendIDs"):
+                    data = build_platform_friends(acct)
+                elif name == "GetPlatformProfile":
+                    data = build_platform_profile(acct)
+                elif name == "GetMailList":
+                    data = build_mail_list(acct)
+                elif name == "ReadMail":
+                    data = read_mail(acct, body)
+                elif name == "GetRandomClanList":
+                    data = build_random_clans(acct)
+                elif name in ("GetClanInfoByClanID", "GetClanMembers", "GetClanRaceInfo",
+                              "GetClanSignInRewardsByLevel"):
+                    cid = parse_clan_id_req(body) or int(store.load(acct).get("clan_id") or 0)
+                    clan = store.clan_get(cid) if cid else None
+                    if name == "GetClanMembers":
+                        data = build_clan_members(clan) if clan else b""
+                    elif name == "GetClanInfoByClanID":
+                        data = build_clan_info(clan) if clan else CORE_RESP.get(name, b"")
+                    else:
+                        data = CORE_RESP.get(name, b"")
+                elif name in ("GetClanApplicantListByClanID", "GetClanNews", "GetClanLuckyBagsInfo"):
+                    data = build_empty_res(name)
+                elif name == "CreateClan":
+                    req = parse_create_clan(body)
+                    def _s(x):
+                        return x.decode() if isinstance(x, bytes) else (str(x) if x is not None else "")
+                    cname = _s(req.get(1) or req.get(0)).strip()
+                    if not cname:
+                        data = CORE_RESP.get("CreateClan", b"")
+                    else:
+                        try:
+                            clan = store.clan_create(cname, acct, _s(req.get(3)), _s(req.get(4)))
+                            data = bytearray(); pb_int(data, 1, int(clan["clan_id"]))
+                            data = bytes(data)
+                            sys.stderr.write("CLAN CREATE acct=%s -> id=%s %r\n" % (acct, clan["clan_id"], cname))
+                        except Exception as ex:
+                            sys.stderr.write("CLAN CREATE gagal (%s)\n" % ex)
+                            data = CORE_RESP.get("CreateClan", b"")
+                elif name == "JoinClan":
+                    cid = parse_clan_id_req(body)
+                    try:
+                        if cid and store.clan_get(cid):
+                            store.clan_add_member(cid, acct)
+                        data = bytearray(); pb_int(data, 1, int(cid or 0))
+                        data = bytes(data)
+                    except Exception as ex:
+                        sys.stderr.write("CLAN JOIN gagal (%s)\n" % ex)
+                        data = CORE_RESP.get("JoinClan", b"")
+                elif name in ("QuitClan", "RemoveClanMember"):
+                    d = store.load(acct)
+                    cid = parse_clan_id_req(body) or int(d.get("clan_id") or 0)
+                    if cid:
+                        store.clan_remove_member(cid, acct)
+                    data = bytearray(); pb_int(data, 1, int(cid or 0))
+                    data = bytes(data)
+                elif name == "RequestAddingFriend":
+                    target = _friend_target(body, acct)
+                    if target:
+                        d = store.load(acct)
+                        t = store.load(target)
+                        if str(target) not in d.get("friends"):
+                            d.setdefault("friend_requests_out", [])
+                            if str(target) not in d["friend_requests_out"]:
+                                d["friend_requests_out"].append(str(target))
+                            t.setdefault("friend_requests_in", [])
+                            if str(acct) not in t["friend_requests_in"]:
+                                t["friend_requests_in"].append(str(acct))
+                            store.save(d); store.save(t)
+                            sys.stderr.write("FRIEND REQ acct=%s -> %s\n" % (acct, target))
+                    data = _ok_json()
+                elif name == "AcceptFriend":       # terima permintaan -> jadi teman dua arah
+                    other = _friend_target(body, acct)
+                    if other:
+                        for aid, fid in ((acct, other), (other, acct)):
+                            dd = store.load(aid)
+                            fr = dd.get("friends") or []
+                            if str(fid) not in fr:
+                                fr.append(str(fid))
+                            dd["friends"] = fr
+                            dd["friend_requests_in"] = [x for x in (dd.get("friend_requests_in") or []) if x != str(fid)]
+                            dd["friend_requests_out"] = [x for x in (dd.get("friend_requests_out") or []) if x != str(fid)]
+                            store.save(dd)
+                    data = _ok_json()
+                elif name == "RemoveFriend":
+                    other = _friend_target(body, acct)
+                    if other:
+                        d = store.load(acct); o = store.load(other)
+                        d["friends"] = [x for x in (d.get("friends") or []) if x != str(other)]
+                        o["friends"] = [x for x in (o.get("friends") or []) if x != str(acct)]
+                        store.save(d); store.save(o)
+                    data = _ok_json()
+                elif name == "BlockPlayer":
+                    other = _friend_target(body, acct)
+                    if other:
+                        d = store.load(acct)
+                        if str(other) not in (d.get("blocked") or []):
+                            d.setdefault("blocked", []).append(str(other))
+                        store.save(d)
+                    data = _ok_json()
+                elif name == "DeleteBlockPlayer":
+                    other = _friend_target(body, acct)
+                    if other:
+                        d = store.load(acct)
+                        d["blocked"] = [x for x in (d.get("blocked") or []) if x != str(other)]
+                        store.save(d)
+                    data = _ok_json()
+                elif name in EMPTY_RES_ENDPOINTS:
+                    data = build_empty_res(name)
                 else:
                     data = CORE_RESP.get(name)
                     if data is None:
@@ -1535,9 +2119,44 @@ class H(BaseHTTPRequestHandler):
                                     "session_time": _t + 86400,
                                     "vip_time": 0, "server_time": _t}))
 
+    def webview_register(self, body):
+        try:
+            req = json.loads(body.decode() if isinstance(body, (bytes, bytearray)) else body)
+        except Exception:
+            return self.send(400, "bad request")
+        aid = str(req.get("user_id", "")).strip()
+        nick = str(req.get("nickname", "")).strip()
+        pw = str(req.get("password", ""))
+        if not aid.isdigit():
+            return self.send(400, "Account ID harus angka")
+        if not pw:
+            return self.send(400, "Password wajib diisi")
+        if store.account_exists(aid):
+            d = store.load(aid)
+            if d.get("password_hash"):
+                return self.send(409, "Account ID sudah terdaftar")
+        d = store.register(aid, nick or ("Player" + aid[-5:]), pw)
+        sys.stderr.write("WEBVIEW REGISTER acct=%s nick=%s\n" % (aid, d["nickname"]))
+        return self.send(200, json.dumps(session_payload(acct=aid)), "application/json")
+
+    def webview_login(self, body):
+        try:
+            req = json.loads(body.decode() if isinstance(body, (bytes, bytearray)) else body)
+        except Exception:
+            return self.send(400, "bad request")
+        aid = str(req.get("user_id", "")).strip()
+        pw = str(req.get("password", ""))
+        if not aid.isdigit() or not pw:
+            return self.send(400, "isi ID & password")
+        d = store.load(aid)
+        # akun belum pernah set password (guest) -> login langsung
+        if d.get("password_hash") and not store.check_password(d, pw):
+            return self.send(401, "Password salah")
+        sys.stderr.write("WEBVIEW LOGIN acct=%s\n" % aid)
+        return self.send(200, json.dumps(session_payload(acct=aid)), "application/json")
+
     def login_answer(self, body):
         open(BASE + "/last-login.bin", "wb").write(body)
-        # --- multi-akun: akun diambil dari LoginReq itu sendiri -------------
         # f22 = account_id (string) — identitas yang dipakai client saat login;
         # f1 = account_id (int64) cadangan. Kalau nggak kebaca -> ACCOUNT_ID.
         acct = ACCOUNT_ID

@@ -62,3 +62,4 @@ resp-*.bin
 # state akun asli: jangan pernah masuk repo (contoh: players/example.json)
 players/*.json
 !players/example.json
+clans.json
