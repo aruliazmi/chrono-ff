@@ -1,0 +1,18 @@
+[Unit]
+Description=CHRONO FF private server (chrono_srv.py)
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/ff
+Environment=SELF=1
+Environment=REALLOGIN=0
+ExecStart=/usr/bin/python3 /root/ff/chrono_srv.py
+Restart=always
+RestartSec=3
+StandardOutput=append:/root/ff/nohup.out
+StandardError=append:/root/ff/nohup.out
+
+[Install]
+WantedBy=multi-user.target

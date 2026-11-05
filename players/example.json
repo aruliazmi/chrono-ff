@@ -1,0 +1,30 @@
+{
+ "account_id": "12345678",
+ "nickname": "YourNick",
+ "level": 1,
+ "exp": 0,
+ "coins": 99999,
+ "diamonds": 999,
+ "gender": 0,
+ "inventory": {
+  "1000": {
+   "type": "skin",
+   "count": 1,
+   "equipped": 0
+  },
+  "1001": {
+   "type": "dress",
+   "count": 1,
+   "equipped": 1
+  }
+ },
+ "equipped": {
+  "dress": "1001"
+ },
+ "equipped_suit": 102000004,
+ "equipped_weapon": 903000041,
+ "equipped_emote": 909000003,
+ "equipped_pet": 1,
+ "equipped_blob": "9293e660fb96a361eb9ce06180a89763c0b5ce6481c38566",
+ "mutations": {}
+}

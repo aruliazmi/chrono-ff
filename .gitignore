@@ -1,0 +1,63 @@
+# --- RAHASIA: jangan pernah ke-push ---
+ca/ca.key
+ca/srv.key
+*.keystore
+*.jks
+*secret*
+*.pem
+*.key
+.env
+
+# --- artefak APK / binary gede ---
+*.apk
+*.idsig
+*.obb
+*.zip
+*.so
+mini/
+mini2x/
+mini3x/
+nx/
+ck2/
+minisrc/build/
+minisrc/original/AndroidManifest.xml
+
+# --- sampah build tool lain / non-FF ---
+dumper/Il2CppDumper.exe
+dumper/Il2CppDumper.dll
+dumper/Mono.Cecil*.dll
+manifest.json
+ub.html
+mf.html
+classes.dex
+il2cppdumper.zip
+libil2cpp-*.zip
+
+# --- file yang bukan bagian proyek ini ---
+tsun.py
+api.json
+types.json
+md_header.py
+md_types.py
+xref.py
+
+# --- runtime / log ---
+nohup.out
+req.log
+change.log
+body-*.bin
+last-login.bin
+__pycache__/
+*.pyc
+.bak_*/
+logs/
+out/
+
+# --- rekaman biner mentah: nggak ikut, kecuali canned /core/ yg bikin server jalan ---
+resp-*.bin
+!resp-core_*.bin
+*.plain
+
+# state akun asli: jangan pernah masuk repo (contoh: players/example.json)
+players/*.json
+!players/example.json

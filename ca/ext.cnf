@@ -1,0 +1,4 @@
+subjectAltName=DNS:version.common.freefiremobile.com,DNS:csoversea.castle.freefiremobile.com,DNS:dl.castle.freefiremobile.com,DNS:*.freefiremobile.com,DNS:*.castle.freefiremobile.com
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
