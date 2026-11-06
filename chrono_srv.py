@@ -899,18 +899,12 @@ def splice_vault(name, data, acct):
                 f1 = patch_char_entry_blob(f1, suit, blob)
                 out = _patched_nested(out, 1, f1)
         if ids:
-            packed = bytearray()
-            for n in ids:
-                packed.extend(varint_bytes(int(n)))
-            f2 = _pb_nested(out, 2)
-            if f2 and name == "LoginGetProfile":
-                # LoginGetProfile f2.g2 = loadout blob 65B (varint item-id)
-                f2n = _patch_login_profile_loadout(f2, bytes(packed))
-                out = _patched_nested(out, 2, f2n)
-            # PITFALL: GetPlayerPersonalShow f2.f4 = BLOB OUTFIT (variable, pola
-            # e660/a361/e061), BUKAN loadout — sudah diisi rewrite_equipped dari
-            # store. Menimpanya dgn varint loadout = blob hancur -> client balik
-            # ke outfit default pas relog ("equip nggak nempel"). Jangan disentuh.
+            # PITFALL: LoginGetProfile f2.g2 = daftar INDEKS SLOT (slot*100+6,
+            # 106..3806), BUKAN item id — menimpanya dgn item id bikin profil
+            # balik ke senjata lama (client gagap mapping). Canned verbatim aja:
+            # client pasangkan slot dari sini + item id berurutan dari
+            # GetBackpack f2.f7 (yang sudah di-rebuild dari loadout user).
+            pass
         return out
     return data
 
@@ -2098,7 +2092,23 @@ class H(BaseHTTPRequestHandler):
                     data_override = None
 
                     if name == "ChooseSlots":
-                        ids = [x for x in (f1 if isinstance(f1, list) else []) if x]
+                        # parse_mutation balikin INT utk varint tunggal — bungkus
+                        arr = f1 if isinstance(f1, list) else ([f1] if isinstance(f1, int) else [])
+                        # request client bisa PARSIAL (1-2 entry, mis. [slot0]
+                        # pas quick-equip) — entry ke-i = posisi slot i.
+                        # Kalau cuma 1-2 entry: MERGE di posisinya, jangan
+                        # replace seluruh loadout (bug lama: loadout tinggal
+                        # 1 senjata). Request panjang (>=5) = full array.
+                        d.setdefault("loadout_slots", [])
+                        slots = d["loadout_slots"]
+                        if len(arr) >= 5:
+                            slots[:] = [int(x) for x in arr]
+                        else:
+                            for i, x in enumerate(arr):
+                                while len(slots) <= i:
+                                    slots.append(0)
+                                slots[i] = int(x)
+                        ids = [x for x in slots if x]
                         if ids:
                             d["loadout_ids"] = ids
                             d["equipped_weapon"] = ids[0]
