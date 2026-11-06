@@ -2527,12 +2527,17 @@ class H(BaseHTTPRequestHandler):
         pw = str(req.get("password", ""))
         if not aid.isdigit() or not pw:
             return self.send(400, "isi ID & password")
+        # PENTING: JANGAN pakai store.load() di sini — dia AUTO-CREATE akun
+        # kosong kalau ID-nya nggak ada, jadi salah ketik ID (mis. "61003" bukan
+        # "061003") malah bikin akun HANTU tanpa password yang langsung bisa
+        # dimasuki, dan client nganggep itu sesi valid -> data beda -> relogin.
+        if not store.account_exists(aid):
+            sys.stderr.write("WEBVIEW LOGIN TOLAK acct=%s (akun nggak ada) hint=%s\n"
+                             % (aid, _similar_accounts(aid)))
+            return self.send(401, "Akun tidak terdaftar. %s" % (_similar_accounts(aid) or "Daftar dulu."))
         d = store.load(aid)
-        # akun belum pernah set password (guest) -> login langsung
+        # akun belum pernah set password (guest lama dari jalur login) -> login langsung
         if d.get("password_hash") and not store.check_password(d, pw):
-            # KASUS PALING SERING: user salah ketik ID (mis. daftar "666666",
-            # login "6666666") -> yang ke-load akun GUEST beda yang passwordnya
-            # null, bukan akun asli. Kasih petunjuk ID yang mirip biar ketahuan.
             hint = _similar_accounts(aid)
             sys.stderr.write("WEBVIEW LOGIN GAGAL acct=%s (password salah) hint=%s\n" % (aid, hint))
             return self.send(401, "Password salah. %s" % (hint or "Cek lagi ID kamu."))
