@@ -1291,9 +1291,14 @@ def mint_token(acct=None, ttl=None):
     sub = str(acct if acct is not None else ACCOUNT_ID)
     ttl = int(ttl if ttl is not None else TOKEN_TTL)
     sid = os.urandom(16).hex()
+    # account_id/player_id WAJIB sama nilainya dengan `sub` — native lib
+    # (ChronoLogin$4$1) banding account_id hasil parse vs saved account_id.
+    # Kalau sub="061003" tapi account_id=61003 (leading zero ilang), handshake
+    # restore gagal -> SessionRejected -> relogin tiap ~40 detik.
+    aid = str(sub) if sub.isdigit() else "0"
     payload = {
-        "account_id": int(sub) if str(sub).isdigit() else 0,
-        "player_id": int(sub) if str(sub).isdigit() else 0,
+        "account_id": aid,           # STRING — jaga leading zero ("061003")
+        "player_id": int(aid),       # player_id tetap int (server asli begitu)
         "sid": sid,
         "av": 1,
         "device_reported": True,
