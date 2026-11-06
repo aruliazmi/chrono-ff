@@ -32,7 +32,9 @@ if not FF_SECRET:
         FF_SECRET = open(_jf, "rb").read().strip()
     except OSError:
         FF_SECRET = b"chrono-dev-secret-jangan-dipakai-di-publik"
-TOKEN_TTL = int(os.environ.get("FF_TOKEN_TTL", "86400"))
+TOKEN_TTL = int(os.environ.get("FF_TOKEN_TTL", "2592000"))   # 30 hari — dulu 86400
+# (24 jam) bikin client kena 'error occurred please relogin' tiap hari begitu
+# token JWT-nya lewat & STRICT_TOKEN nolak -> fallback akun capture.
 # id akun ASLI di rekaman (GetLoginData f1) — beda dari ACCOUNT_ID default.
 # Retag nangkep DUA-DUANYA: 12534902 (rekaman baru) & 12497454 (default lama).
 REC_ACCOUNT = os.environ.get("FF_REC_ACCOUNT", "12534902")
@@ -1289,8 +1291,9 @@ def mint_token(acct=None, ttl=None):
     return h + "." + p + "." + sig
 
 
-def verify_token(tok):
-    """Return payload dict kalau signature + exp valid, None kalau nggak."""
+def verify_token(tok, allow_expired=False):
+    """Return payload dict kalau signature valid (dan belum kadaluarsa kecuali
+    allow_expired). Signature = identitas; exp cuma buat /chrono/session."""
     parts = tok.split(".")
     if len(parts) != 3:
         return None
@@ -1305,24 +1308,32 @@ def verify_token(tok):
     if not isinstance(d, dict) or "sub" not in d:
         return None
     exp = d.get("exp")
-    if exp is not None and int(exp) < srv_now():     # kadaluarsa -> tolak
+    if not allow_expired and exp is not None and int(exp) < srv_now():
         return None
     return d
 
 
 def acct_from_auth(headers):
-    """account_id dari token: cuma percaya `sub` kalau signature + exp valid.
+    """account_id dari token.
 
-    Kalau token cacat: STRICT_TOKEN=1 -> jatuh ke ACCOUNT_ID (tameng default);
-    STRICT_TOKEN=0 -> tetap ambil `sub` mentah (mode kompat lama) supaya
-    client versi lama nggak langsung mati. Log sekali per proses biar keliatan."""
-    global _TOKEN_WARNED
+    Urutan: signature valid & belum exp > signature valid walau exp lewat >
+    (STRICT_TOKEN=0) payload mentah > ACCOUNT_ID. Token yang tanda tangannya
+    BENERAN dari server ini tetap dipercaya walau exp-nya lewat — kalau tidak,
+    sesi yang udah jalan >TTL jatuh ke akun capture dan data ketuker (biang
+    'error occurred please relogin' tiap hari)."""
+    global _TOKEN_WARNED, _TOKEN_EXP_WARNED
     a = headers.get("Authorization", "") if hasattr(headers, "get") else ""
     tok = a.split("Bearer", 1)[-1].strip()
     if not tok:
         return ACCOUNT_ID
     d = verify_token(tok)
     if d:
+        return str(d["sub"])
+    d = verify_token(tok, allow_expired=True)
+    if d:
+        if not _TOKEN_EXP_WARNED:
+            _TOKEN_EXP_WARNED = True
+            sys.stderr.write("TOKEN exp lewat tapi signature valid -> sub=%s (diterima)\n" % d["sub"])
         return str(d["sub"])
     if not STRICT_TOKEN:
         for part in tok.split("."):
@@ -1342,6 +1353,7 @@ def acct_from_auth(headers):
 
 
 _TOKEN_WARNED = False
+_TOKEN_EXP_WARNED = False
 
 
 # --- stamping account_id: PATH-BASED, bukan global replace ----------------------
@@ -2389,7 +2401,7 @@ class H(BaseHTTPRequestHandler):
         _t = srv_now()
         self.send(200, json.dumps({"code": 0, "account_id": ACCOUNT_ID,
                                     "token": mint_token(),
-                                    "session_time": _t + 86400,
+                                    "session_time": _t + TOKEN_TTL,
                                     "vip_time": 0, "server_time": _t}))
 
     def webview_register(self, body):
@@ -2469,7 +2481,7 @@ class H(BaseHTTPRequestHandler):
                     break
             out.extend(b)
         v(1, int(acct)); s_(2, "ID"); s_(3, "ID"); s_(4, "ID"); s_(5, "")
-        s_(6, "ID"); s_(7, "ID"); s_(8, mint_token(acct)); v(9, 86398)
+        s_(6, "ID"); s_(7, "ID"); s_(8, mint_token(acct)); v(9, TOKEN_TTL)
         s_(10, "https://" + HOST + "/core"); v(11, 0); v(12, 0)
         sys.stderr.write("LOGIN acct=%s -> %d byte, token sub=%s\n" % (acct, len(out), acct))
         self.send(200, bytes(out), "application/octet-stream")
