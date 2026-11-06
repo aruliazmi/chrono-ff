@@ -1127,10 +1127,32 @@ def build_mutation_ack(name, d, req):
                 pb_bytes(o, 8, bytes(body))
             else:
                 pb_int(o, 8, v)
-        elif f == 9:                     # id terpilih
-            p = pick_show()
-            if p:
-                if wt == 2:
+        elif f == 5:                     # banner id — cuma ack ChooseBanner/ChooseHeadPic
+            if name in ("ChooseBanner", "ChooseHeadPic"):
+                b = d.get("equipped_banner")
+                if b:
+                    pb_int(o, 5, int(b))
+                elif wt == 0:
+                    pb_int(o, 5, 0)
+                else:
+                    pb_bytes(o, 5, b"")
+            else:
+                (pb_int if wt == 0 else pb_bytes)(o, 5, v)
+        elif f == 6:                     # headpic id — pasangan f5 di Structure B
+            if name in ("ChooseBanner", "ChooseHeadPic"):
+                h = d.get("equipped_headpic")
+                if h:
+                    pb_int(o, 6, int(h))
+                elif wt == 0:
+                    pb_int(o, 6, 0)
+                else:
+                    pb_bytes(o, 6, b"")
+            else:
+                (pb_int if wt == 0 else pb_bytes)(o, 6, v)
+        elif f == 9:                     # id show terpilih — CUMA ChooseShow (varint);
+            p = pick_show() if name == "ChooseShow" else None   # Banner/HeadPic/Emote
+            if p:                        # f9 canned = marker konstanta a399d1b003,
+                if wt == 2:              # menimpanya = client apply state lama
                     pb_bytes(o, 9, varint_bytes(int(p)))
                 else:
                     pb_int(o, 9, int(p))
