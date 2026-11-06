@@ -996,20 +996,29 @@ def stamp_clan(buf, clan):
     return out
 
 def patch_char_entry_blob(f1, suit, blob):
-    """LoginGetProfile f1 = 35 entry char {1=char_id, 2=type, 3=0, 4=blob24}.
-    Entry char ter-equip (f1 == suit) HARUS bawa blob outfit dari store —
-    kalau tidak, lobby render outfit default canned walau profil udah bener."""
-    if not blob or not suit:
+    """LoginGetProfile f1 = 35 entry char {1=char_id, 2=type, 3=0, 4=blob24, 6=flag}.
+    - Entry char ter-equip (f1 == suit): f4 = blob outfit dari store + f6 = 1
+    - Entry lain: f6 = 0
+    f6=1 = karakter TERPILIH (canned: 102000004 punya f6=1). Tanpa ini client
+    relog balik ke karakter akun rekaman walau suit di store sudah ganti."""
+    if not suit:
         return f1
     out = bytearray()
     changed = False
     for f, wt, v in iter_fields(f1):
         if wt == 2:
             fl = _safe_fields(v)
-            if fl and any(g == 1 and w2 == 0 and v2 == suit for g, w2, v2 in fl):
-                pb_bytes(out, f, pb_rewrite_bytes(v, 4, blob)); changed = True
-            else:
-                pb_bytes(out, f, v)
+            is_sel = bool(fl) and any(g == 1 and w2 == 0 and v2 == suit for g, w2, v2 in fl)
+            e = v
+            if is_sel:
+                if blob:
+                    e = pb_rewrite_bytes(e, 4, blob)
+                e = pb_rewrite_int(e, 6, 1)
+                changed = True
+            elif fl and any(g == 6 and w2 == 0 and v2 == 1 for g, w2, v2 in fl):
+                e = pb_rewrite_int(e, 6, 0)      # cabut flag terpilih karakter lain
+                changed = True
+            pb_bytes(out, f, e)
         elif wt == 0:
             pb_int(out, f, v)
     return bytes(out) if changed else f1
