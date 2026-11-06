@@ -823,6 +823,16 @@ def _patch_profile(sub, d):
             sub = pb_rewrite_int(sub, 12, int(h))
         except (TypeError, ValueError):
             pass
+    # f32 = weapon_skin_shows (proto_AccountInfoBasic) — senjata yang DIPAJANG
+    # di card profil. 5-byte varint item id skin (mis. b5d1cab003 = 907192501).
+    # Dulu nggak pernah di-inject -> card profil selalu senjata canned (Titan)
+    # walau loadout user sudah ganti.
+    sh = d.get("equipped_show")
+    if sh:
+        try:
+            sub = pb_rewrite_bytes(sub, 32, varint_bytes(int(sh)))
+        except (TypeError, ValueError):
+            pass
     return sub
 
 
