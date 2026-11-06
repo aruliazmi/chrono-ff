@@ -1,0 +1,66 @@
+{
+  "account_id": "777001",
+  "nickname": "Nyawits",
+  "password_hash": {
+    "salt": "a05cdc82e513fde7e9ce350b509f4866",
+    "hash": "bc0dabe5de220ede96e30a3d845237d6587dfcedd835dd41c77132500e73698d"
+  },
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 102000015,
+  "equipped_blob": "b796e6608599a361959de061dfb8ce64c0b5ce6480c38566",
+  "equipped_character": 102000015,
+  "equipped_emote": 909000005,
+  "equipped_weapon": 703000041,
+  "equipped_pet": 0,
+  "equipped_show": 0,
+  "equipped_banner": 901000999,
+  "equipped_headpic": 902000999,
+  "emote_slots": {
+    "1": 909000005
+  },
+  "loadout_ids": [
+    703000041,
+    707192401,
+    709000003
+  ],
+  "mutations": {
+    "ChooseBanner": "08a7ded0ad0300000000000000000000",
+    "ChooseBanner_t": 1793891418,
+    "ChooseHeadPic": "0a05e7e28dae03000000000000000000",
+    "ChooseHeadPic_t": 1793891418,
+    "SelectProfile": "088fcbd1300000000000000000000000",
+    "SelectProfile_t": 1793891418,
+    "ChooseSlots": "0a0fe9db9bcf02d1cc9bd102c3f689d202000000000000000000000000000000",
+    "ChooseSlots_t": 1793891418,
+    "ChooseEmote": "080110c5fab8b1030000000000000000",
+    "ChooseEmote_t": 1793933073
+  },
+  "friends": [],
+  "star_friends": [],
+  "friend_requests_in": [],
+  "friend_requests_out": [],
+  "blocked": [],
+  "clan_id": 0,
+  "mail": [],
+  "created": 1793891418,
+  "last_seen": 1793933758
+}

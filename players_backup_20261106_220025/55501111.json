@@ -1,0 +1,38 @@
+{
+  "account_id": "55501111",
+  "nickname": "Player01111",
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 102000008,
+  "equipped_blob": "f192e660eb96a3619c9be06180a89763c0b5ce6480c38566",
+  "equipped_character": 102000008,
+  "equipped_emote": 0,
+  "equipped_weapon": 0,
+  "equipped_pet": 0,
+  "equipped_show": 0,
+  "equipped_banner": 0,
+  "equipped_headpic": 0,
+  "emote_slots": {},
+  "loadout_ids": [],
+  "mutations": {},
+  "created": 1793871463,
+  "last_seen": 1793871989
+}

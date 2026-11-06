@@ -1,0 +1,29 @@
+{
+  "account_id": "999999999",
+  "nickname": "Player99999",
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 102000008,
+  "equipped_blob": "f192e660eb96a3619c9be06180a89763c0b5ce6480c38566",
+  "mutations": {},
+  "created": 1793868485,
+  "last_seen": 1793868485
+}

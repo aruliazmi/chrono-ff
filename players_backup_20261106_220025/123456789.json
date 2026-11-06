@@ -1,0 +1,88 @@
+{
+  "account_id": "123456789",
+  "nickname": "YujangWoi",
+  "password_hash": {
+    "salt": "c1cbfa3e219340a023c1a6e6486c8b98",
+    "hash": "e78fc9c56a9536384f964951e85510eb618424bd31f3e1a865e3e657fa81a04f"
+  },
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 102000006,
+  "equipped_blob": "dc92e660dc96a361db9ae06180a897639bb6ce6480c38566",
+  "equipped_character": 102000006,
+  "equipped_emote": 909000004,
+  "equipped_weapon": 0,
+  "equipped_pet": 1300000112,
+  "equipped_show": 0,
+  "equipped_banner": 0,
+  "equipped_headpic": 0,
+  "emote_slots": {
+    "4": 909000004
+  },
+  "loadout_ids": [],
+  "mutations": {
+    "SelectProfile": "0886cbd130",
+    "SelectProfile_t": 1793953989,
+    "ChooseHeadPic": "08bfdc8dae03",
+    "ChooseHeadPic_t": 1793930305,
+    "ChooseBanner": "08edd7d0ad03",
+    "ChooseBanner_t": 1793930309,
+    "SelectPet": "08f0daf1eb041001",
+    "SelectPet_t": 1793930194,
+    "ChooseSlots": "0a4300000000000000000000000000f589c5b003e989c5b0030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "ChooseSlots_t": 1793938588,
+    "ChooseShow": "0a05e989c5b003",
+    "ChooseShow_t": 1793938588,
+    "ChooseEmote": "0804",
+    "ChooseEmote_t": 1793954127,
+    "EquipSkill": "0886cbd1301003189603",
+    "EquipSkill_t": 1793954214
+  },
+  "friends": [],
+  "star_friends": [],
+  "friend_requests_in": [],
+  "friend_requests_out": [],
+  "blocked": [],
+  "clan_id": 0,
+  "mail": [
+    {
+      "mail_id": 1,
+      "type": "",
+      "title": "Welcome to CHRONO Project",
+      "content": "Selamat datang, player YujangWoi",
+      "sender_id": 0,
+      "sender_nick": "CHRONO Project",
+      "receive_time": 1793883127,
+      "status": "",
+      "action_type": 1
+    }
+  ],
+  "created": 1793883119,
+  "last_seen": 1793968716,
+  "loadout_slots": [],
+  "avatar_skills": {
+    "102000006": {
+      "1": 306,
+      "2": 906,
+      "3": 406
+    }
+  }
+}

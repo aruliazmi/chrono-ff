@@ -1,0 +1,74 @@
+{
+  "account_id": "999002",
+  "nickname": "Fresh",
+  "password_hash": {
+    "salt": "ca7e6c3dd1ff4048115a7c4566b59c93",
+    "hash": "955b621864f952c5ae6e79797a92033d5069cb095b3489568a50499bb8fa2b13"
+  },
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 101000001,
+  "equipped_blob": "fd95e660d998a361eb9ce06180a89763c0b5ce6480c38566",
+  "equipped_character": 101000001,
+  "equipped_emote": 909000005,
+  "equipped_weapon": 0,
+  "equipped_pet": 0,
+  "equipped_show": 0,
+  "equipped_banner": 0,
+  "equipped_headpic": 0,
+  "emote_slots": {
+    "1": 909000005
+  },
+  "loadout_ids": [],
+  "loadout_slots": [],
+  "avatar_skills": {
+    "101000001": {
+      "0": 3806
+    }
+  },
+  "mutations": {
+    "EquipSkill": "08c1c69430100018de1d000000000000",
+    "EquipSkill_t": 1793945723,
+    "ChooseEmote": "080110c5fab8b1030000000000000000",
+    "ChooseEmote_t": 1793945723
+  },
+  "friends": [],
+  "star_friends": [],
+  "friend_requests_in": [],
+  "friend_requests_out": [],
+  "blocked": [],
+  "clan_id": 0,
+  "mail": [
+    {
+      "mail_id": 1,
+      "type": "",
+      "title": "Welcome to CHRONO Project",
+      "content": "Selamat datang, player Fresh",
+      "sender_id": 0,
+      "sender_nick": "CHRONO Project",
+      "receive_time": 1793954248,
+      "status": "",
+      "action_type": 1
+    }
+  ],
+  "created": 1793945680,
+  "last_seen": 1793954248
+}

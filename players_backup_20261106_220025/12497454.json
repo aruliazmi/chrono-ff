@@ -1,0 +1,96 @@
+{
+  "account_id": "12497454",
+  "nickname": "Player97454",
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 102000012,
+  "equipped_blob": "e294e660ed97a361869ce06180a89763c0b5ce6480c38566",
+  "mutations": {
+    "ChooseSlots": "0a6fd7dfcaae039ce487af03d2e8c4af03a8ed81b00300000000000000000000d1d0cab003b5d1cab0030000000000bd92c5b003000000000000000000000000000000000000a399d1b003000000000000000000000081f6fbb00397f6fbb0030092f6fbb0039df6fbb0039ff6fbb00300",
+    "ChooseSlots_t": 1793867277,
+    "ChooseShow": "0a05d1d0cab003",
+    "ChooseShow_t": 1793855710,
+    "ChooseEmote": "080110c3fab8b103",
+    "ChooseEmote_t": 1793853044,
+    "SelectProfile": "088ccbd130",
+    "SelectProfile_t": 1793867181,
+    "SelectPet": "08f0daf1eb041001",
+    "SelectPet_t": 1793855655,
+    "ChooseBanner": "08efd7d0ad03",
+    "ChooseBanner_t": 1793867234,
+    "ChooseHeadPic": "089fdb8dae03",
+    "ChooseHeadPic_t": 1793867239,
+    "ChooseLoadout": "08010000000000000000000000000000",
+    "ChooseLoadout_t": 1793852357,
+    "EquipSkill": "08010000000000000000000000000000",
+    "EquipSkill_t": 1793852357
+  },
+  "created": 1793524185,
+  "last_seen": 1793954248,
+  "equipped_emote": 909000003,
+  "equipped_character": 102000012,
+  "loadout_ids": [
+    903000023,
+    904000028,
+    905000018,
+    906000040,
+    907192401,
+    907192501,
+    907102525,
+    907300003,
+    908000001,
+    908000023,
+    908000018,
+    908000029,
+    908000031
+  ],
+  "emote_slots": {
+    "1": 909000003,
+    "5": 909000012
+  },
+  "equipped_show": 907192401,
+  "equipped_weapon": 903000023,
+  "equipped_pet": 1300000112,
+  "equipped_banner": 901000175,
+  "equipped_headpic": 902000031,
+  "password_hash": null,
+  "friends": [],
+  "star_friends": [],
+  "friend_requests_in": [],
+  "friend_requests_out": [],
+  "blocked": [],
+  "clan_id": 0,
+  "mail": [
+    {
+      "mail_id": 1,
+      "type": "",
+      "title": "Welcome to CHRONO Project",
+      "content": "Selamat datang, player Player97454",
+      "sender_id": 0,
+      "sender_nick": "CHRONO Project",
+      "receive_time": 1793954248,
+      "status": "",
+      "action_type": 1
+    }
+  ],
+  "loadout_slots": [],
+  "avatar_skills": {}
+}

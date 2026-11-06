@@ -409,12 +409,39 @@ def pb_rewrite_int(buf, field, newval):
 _BACKPACK_TPL = None
 
 
-def backpack_template():
+def backpack_template(item_type=None):
+    """Template GetBackpack. Client memanggil endpoint ini dengan `item_type`
+    BERBEDA (f1 di proto_CSGetBackpackReq) dan server ASLI balas item BERBEDA:
+      item_type absent/1 -> backpack utama (kategori 301/203/710/... ~355KB)
+      item_type 9       -> kategori lain (907/902/901/903/... ~40KB)
+    Dulu kita selalu balas template TERBESAR -> item_type 9 (skin backpack/tas)
+    nggak ketemu -> skin yang di-equip nggak nampil di lobby/profil.
+    Pilih template dengan kategori item yang cocok."""
     global _BACKPACK_TPL
+    import glob as _g, os as _o
+    fs = _g.glob(BASE + "/resp-core_GetBackpack-*.bin")
+    if not fs:
+        return b""
+    if item_type:
+        # cari template yang kategori item-nya cocok dengan item_type.
+        # Item ID berpola <kategori><6 digit>, mis. item_type=9 -> 907192501,
+        # 902000191 (awalan 9). Skor = jumlah item yang kategorinya == item_type.
+        it = int(item_type)
+        best, best_score = None, 0
+        for f in fs:
+            b = open(f, "rb").read()
+            score = 0
+            for fld, wt, v in iter_fields(b):
+                if fld == 3 and wt == 2:
+                    for g, gwt, gv in iter_fields(v):
+                        if g == 1 and gwt == 0 and len(str(int(gv))) >= 9 and int(str(gv)[0]) == it:
+                            score += 1
+            if score > best_score:
+                best, best_score = f, score
+        if best and best_score > 0:
+            return open(best, "rb").read()
     if _BACKPACK_TPL is None:
-        import glob as _g
-        fs = _g.glob(BASE + "/resp-core_GetBackpack-*.bin")
-        fs.sort(key=lambda x: __import__("os").path.getsize(x), reverse=True)
+        fs.sort(key=lambda x: _o.path.getsize(x), reverse=True)
         _BACKPACK_TPL = open(fs[0], "rb").read()
     return _BACKPACK_TPL
 
@@ -1245,14 +1272,21 @@ def build_mutation_ack(name, d, req):
     return bytes(out)
 
 
-def build_backpack(d):
+def build_backpack(d, item_type=None):
     """Backpack dengan equipped state PERSISTEN: field 2 di-rebuild dari store.
 
     f2 sub-field: 1=suit, 2=0, 3=blob outfit, 5/6=0, 7=player-state (item id
     non-zero dari loadout), 9=id terpilih (show/emote), 12=0.
     Blob equipped panjangnya VARIABEL (4 byte per slot) — jangan di-truncate.
+
+    item_type: kategori yang diminta client (f1 proto_CSGetBackpackReq).
+    Kosong/1 = backpack utama; 9 = kategori lain (skin backpack/tas, emote,
+    dll — lihat backpack_template()). Untuk kategori non-utama, template-nya
+    sudah item kategori itu; state yang di-rebuild tetep apply kalau ada.
     """
-    tpl = backpack_template()
+    tpl = backpack_template(item_type)
+    if not tpl:
+        return b""
     f1, f2, items = split_backpack(tpl)
     suit = d.get("equipped_suit", 102000008)
     blob = d.get("equipped_blob", "")
@@ -1807,6 +1841,29 @@ def _bval(v):
     return str(v).encode()
 
 
+def _mail_template():
+    """MailInfo template ASLI dari capture (f4 content 338 byte + f5 sender_info
+    nested {1:sender_id, 2:sender_nick}). Kita dulu kirim f4 kosong + f9 int ->
+    client gagal render mail (error)."""
+    global _MAIL_TPL
+    if _MAIL_TPL is None:
+        import glob as _g
+        fs = _g.glob(BASE + "/resp-core_GetMailList-*.bin")
+        if fs:
+            fs.sort(key=lambda x: __import__("os").path.getsize(x), reverse=True)
+            b = open(fs[0], "rb").read()
+            for f, wt, v in iter_fields(b):
+                if f == 1 and wt == 2:
+                    _MAIL_TPL = v
+                    break
+        if _MAIL_TPL is None:
+            _MAIL_TPL = b""
+    return _MAIL_TPL
+
+
+_MAIL_TPL = None
+
+
 def build_mail_list(acct):
     d = store.load(acct)
     mails = d.get("mail") or []
@@ -1814,24 +1871,41 @@ def build_mail_list(acct):
         mails = [_welcome_mail(acct)]
         d["mail"] = mails
         store.save(d)
+    tpl = _mail_template()
     out = bytearray()
     for m in mails:
-        e = bytearray()
-        pb_int(e, 1, int(m.get("mail_id", 0)))
-        pb_bytes(e, 2, _bval(m.get("type")))
-        pb_str(e, 3, m.get("title") or "")
-        # f4 content: sub-message (kosong = ok, client render title aja)
-        pb_bytes(e, 4, b"")
-        # f5 sender_info: msg {1: sender_id, 2: sender_nick}
-        s = bytearray()
-        pb_int(s, 1, int(m.get("sender_id", 0)))
-        pb_str(s, 2, m.get("sender_nick") or "")
-        pb_bytes(e, 5, bytes(s))
-        pb_int(e, 7, int(m.get("receive_time", srv_now())))
-        pb_bytes(e, 8, _bval(m.get("status")))
-        pb_int(e, 9, 1)
-        pb_int(e, 10, int(m.get("action_type", 1)))
-        pb_bytes(out, 1, bytes(e))
+        if tpl:
+            # template asli (f4 content + f5 sender + status/source valid) ->
+            # timpa cuma identitas mail
+            e = bytearray()
+            for g, gwt, gv in iter_fields(tpl):
+                if g == 1 and gwt == 0:          # mail_id
+                    pb_int(e, 1, int(m.get("mail_id", 1)))
+                elif g == 3 and gwt == 2:        # title
+                    pb_bytes(e, 3, (m.get("title") or "").encode())
+                elif g == 7 and gwt == 0:        # receive_time
+                    pb_int(e, 7, int(m.get("receive_time", srv_now())))
+                elif g == 10 and gwt == 0:       # action_type
+                    pb_int(e, 10, int(m.get("action_type", 1)))
+                elif gwt == 0:
+                    pb_int(e, g, gv)
+                elif gwt == 2:
+                    pb_bytes(e, g, gv)
+            pb_bytes(out, 1, bytes(e))
+        else:
+            e = bytearray()
+            pb_int(e, 1, int(m.get("mail_id", 0)))
+            pb_str(e, 3, m.get("title") or "")
+            pb_bytes(e, 4, b"")
+            s = bytearray()
+            pb_int(s, 1, int(m.get("sender_id", 0)))
+            pb_str(s, 2, m.get("sender_nick") or "CHRONO Project")
+            pb_bytes(e, 5, bytes(s))
+            pb_int(e, 7, int(m.get("receive_time", srv_now())))
+            pb_bytes(e, 8, _bval(m.get("status")))
+            pb_bytes(e, 9, _bval("1"))
+            pb_int(e, 10, int(m.get("action_type", 1)))
+            pb_bytes(out, 1, bytes(e))
     return bytes(out)
 
 
@@ -2200,9 +2274,21 @@ class H(BaseHTTPRequestHandler):
                 elif name == "GetBackpack":
                     d = store.touch(acct)
                     d = seed_account(acct, d)
-                    data = build_backpack(d)
-                    open(BASE + "/change.log", "a").write("%s BACKPACK acct=%s suit=%d\n" % (int(time.time()), acct, d.get("equipped_suit")))
-                    sys.stderr.write("SELFCORE GetBackpack acct=%s -> %d byte\n" % (acct, len(data)))
+                    # item_type (f1 proto_CSGetBackpackReq) nentuin kategori item.
+                    # Client minta item_type=9 buat skin backpack/tas/emote —
+                    # dulu kita selalu balas template terbesar (kategori 3xx)
+                    # sehingga item kategori 9xx nggak ketemu -> skin yang
+                    # di-equip nggak nampil di lobby/profil.
+                    itype = None
+                    try:
+                        for _f, _wt, _v in iter_fields(aes_decrypt(body)):
+                            if _f == 1 and _wt == 0:
+                                itype = _v
+                    except Exception:
+                        pass
+                    data = build_backpack(d, item_type=itype)
+                    open(BASE + "/change.log", "a").write("%s BACKPACK acct=%s suit=%d type=%s\n" % (int(time.time()), acct, d.get("equipped_suit"), itype))
+                    sys.stderr.write("SELFCORE GetBackpack acct=%s type=%s -> %d byte\n" % (acct, itype, len(data)))
                 elif name == "GetPetList":
                     d = store.load(acct)
                     data = splice_pet_list(CORE_RESP.get("GetPetList", b""), d.get("equipped_pet"))

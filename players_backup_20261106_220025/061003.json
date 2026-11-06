@@ -1,0 +1,153 @@
+{
+  "account_id": "061003",
+  "nickname": "OnyxGG",
+  "password_hash": {
+    "salt": "5187fa66380419fe0665a05c802d790c",
+    "hash": "54673252971727554c15335222d2be730cf4db892e3572b79bb735bdd4fad33c"
+  },
+  "level": 1,
+  "exp": 0,
+  "coins": 99999,
+  "diamonds": 999,
+  "gender": 0,
+  "inventory": {
+    "1000": {
+      "type": "skin",
+      "count": 1,
+      "equipped": 1
+    },
+    "1001": {
+      "type": "dress",
+      "count": 1,
+      "equipped": 1
+    }
+  },
+  "equipped": {
+    "dress": "1001"
+  },
+  "equipped_suit": 101000017,
+  "equipped_blob": "9197e660cb99a361d79de06180a89763a9b6ce6492c38566",
+  "equipped_character": 101000017,
+  "equipped_emote": 909000068,
+  "equipped_weapon": 904000002,
+  "equipped_pet": 1300000112,
+  "equipped_show": 904000002,
+  "equipped_banner": 0,
+  "equipped_headpic": 0,
+  "emote_slots": {
+    "1": 909000001,
+    "3": 909000004,
+    "2": 909000039,
+    "4": 909000063,
+    "5": 909000068
+  },
+  "loadout_ids": [
+    904000002,
+    907192401,
+    907101517,
+    907300002
+  ],
+  "mutations": {
+    "ChooseSlots": "0a4b0082e487af03000000000000000000000000d1d0cab003cd8ac5b003000000000000000000000000000000000000000000000000a299d1b003000000000000000000000000000000000000",
+    "ChooseSlots_t": 1793970075,
+    "ChooseShow": "0a05cd8ac5b003",
+    "ChooseShow_t": 1793969969,
+    "ChooseEmote": "08051084fbb8b103",
+    "ChooseEmote_t": 1793962588,
+    "SelectProfile": "08d1c69430",
+    "SelectProfile_t": 1793969829,
+    "EquipSkill": "08cac69430100318aa0d",
+    "EquipSkill_t": 1793962384,
+    "SelectPet": "08f0daf1eb041001",
+    "SelectPet_t": 1793962507
+  },
+  "friends": [],
+  "star_friends": [],
+  "friend_requests_in": [],
+  "friend_requests_out": [],
+  "blocked": [],
+  "clan_id": 0,
+  "mail": [
+    {
+      "mail_id": 1,
+      "type": "",
+      "title": "Welcome to CHRONO Project",
+      "content": "Selamat datang, player OnyxGG",
+      "sender_id": 0,
+      "sender_nick": "CHRONO Project",
+      "receive_time": 1793944461,
+      "status": "",
+      "action_type": 1
+    }
+  ],
+  "created": 1793944451,
+  "last_seen": 1793970082,
+  "loadout_slots": [
+    0,
+    904000002,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    907192401,
+    907101517,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    907300002,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "avatar_skills": {
+    "101000010": {
+      "1": 406,
+      "2": 2206,
+      "3": 1706
+    }
+  }
+}
