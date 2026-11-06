@@ -1507,26 +1507,36 @@ def stamp_old_removed():
     pass
 
 
+def _tok_claims(tok):
+    """Baca klaim token TANPA verifikasi signature (buat echo token client apa
+    adanya walau ditandatangani server lain). Return dict atau {}."""
+    try:
+        p = tok.split(".")[1]
+        return json.loads(_b64d(p))
+    except Exception:
+        return {}
+
+
 def session_payload(token=None, acct=None):
     """Payload /chrono/session — SKEMA ASLI (dari capture resp JSON server asli):
       ok, account_id, token, session_time, vip_time, server_time, expires_at
-    - session_time = deadline sesi (server asli set now+24j, di-refresh tiap poll)
-    - expires_at   = expiry token JWT
-    Client (ChronoLogin$4$1) kirim account_id+token+session_time+vip_time+
-    server_time ke nativeCompleteLogin(); field 'ok'/'expires_at' dibaca buat
-    validasi. Kurang field = sesi ditolak = relogin."""
+
+    PENTING: server ASLI balikin token yang SAMA lintas-poll (capture: 7 poll
+    berturut sid identik). Client simpan token itu, nativeCompleteLogin cocokkan.
+    Kalau tiap poll kita mint token BARU (sid/jti ganti), restore gagal ->
+    SessionRejected -> relogin. Jadi ECHO token client apa adanya (walau
+    ditandatangani server lain — signature bukan urusan kita di sini).
+    """
     t = srv_now()
-    tok = token or mint_token(acct)
-    exp = t + TOKEN_TTL
-    try:
-        d = verify_token(tok, allow_expired=True)
-        if d and d.get("exp"):
-            exp = int(d["exp"])
-    except Exception:
-        pass
+    tok = (token or "").strip()
+    if not tok or tok.count(".") != 2:
+        tok = mint_token(acct)
+    c = _tok_claims(tok)
+    exp = int(c.get("exp") or (t + TOKEN_TTL))
+    sub = str(c.get("sub") or c.get("account_id") or acct or ACCOUNT_ID)
     return {
         "ok": True,
-        "account_id": str(acct or ACCOUNT_ID),
+        "account_id": sub,
         "token": tok,
         "session_time": exp,
         "vip_time": 0,
@@ -2100,13 +2110,12 @@ class H(BaseHTTPRequestHandler):
             if base == "/chrono/login":
                 return self.webview_login(body)
             if base == "/chrono/session":
-                # client polling sesi — JANGAN bikin token baru tiap panggilan
-                # (client otomatis relogin kalau handshake nggak cocok). Kembalikan
-                # token yang client TADI pakai + refresh exp-nya.
+                # client polling sesi — echo balik token yang client kirim (sid/jti
+                # sama persis). Server ASLI juga begitu: token identik lintas-poll.
+                # Mint baru tiap poll = sid ganti = restore handshake gagal = relogin.
                 tok = (self.headers.get("Authorization", "") or "").split("Bearer", 1)[-1].strip()
                 acct = acct_from_auth(self.headers)
-                nt = mint_token(acct)            # token lengkap skema asli, exp baru
-                return self.send(200, json.dumps(session_payload(token=nt, acct=acct)))
+                return self.send(200, json.dumps(session_payload(token=tok, acct=acct)))
             if self.path == "/login/MajorModifyNickname":
                 # client ganti nama lewat /login/, BUKAN /core/ModifyNickname —
                 # dulu dijawab login_answer (MajorLoginRes) -> popup error.
