@@ -806,6 +806,26 @@ def _patch_sub_nick(sub, nick):
     return pb_rewrite_bytes(sub, 3, nick.encode())
 
 
+def _patch_profile(sub, d):
+    """Rewrite profil: nickname(f3) + banner(f11) + headpic(f12) di sub-message.
+    GetPlayerPersonalShow punya profil di f1 DAN f7 — dua-duanya kena."""
+    nick = d.get("nickname") or ("Player" + str(d.get("account_id", ""))[-5:])
+    sub = pb_rewrite_bytes(sub, 3, nick.encode())
+    b = d.get("equipped_banner")
+    if b:
+        try:
+            sub = pb_rewrite_int(sub, 11, int(b))
+        except (TypeError, ValueError):
+            pass
+    h = d.get("equipped_headpic")
+    if h:
+        try:
+            sub = pb_rewrite_int(sub, 12, int(h))
+        except (TypeError, ValueError):
+            pass
+    return sub
+
+
 def seed_account(acct, d):
     """Akun baru dapet COPY template rekaman (loadout/nick), bukan lihat punya
     akun 12534902. Setelah ini tiap akun punya state sendiri yang bisa diverge."""
@@ -861,22 +881,29 @@ def splice_vault(name, data, acct):
         # nick + loadout blob per akun (kalau akun sudah punya state sendiri)
         nick = d.get("nickname")
         ids = d.get("loadout_ids") or []
-        f1 = _pb_nested(out, 1)
-        if f1 and nick:
-            out = _patched_nested(out, 1, _patch_sub_nick(f1, nick))
+        if name == "GetPlayerPersonalShow":
+            # profil nongol di f1 DAN f7 — inject nick+banner+headpic dua-duanya
+            for pf in (1, 7):
+                sub = _pb_nested(out, pf)
+                if sub:
+                    out = _patched_nested(out, pf, _patch_profile(sub, d))
+        else:
+            f1 = _pb_nested(out, 1)
+            if f1 and nick:
+                out = _patched_nested(out, 1, _patch_sub_nick(f1, nick))
         if ids:
             packed = bytearray()
             for n in ids:
                 packed.extend(varint_bytes(int(n)))
             f2 = _pb_nested(out, 2)
-            if f2:
-                # substruktur f2 sendiri: f1=suit f2=? f3=? f4=blob65
-                if name == "GetPlayerPersonalShow":
-                    f2n = _patch_loadout_blob(f2, bytes(packed))
-                    out = _patched_nested(out, 2, f2n)
-                else:
-                    f2n = _patch_login_profile_loadout(f2, bytes(packed))
-                    out = _patched_nested(out, 2, f2n)
+            if f2 and name == "LoginGetProfile":
+                # LoginGetProfile f2.g2 = loadout blob 65B (varint item-id)
+                f2n = _patch_login_profile_loadout(f2, bytes(packed))
+                out = _patched_nested(out, 2, f2n)
+            # PITFALL: GetPlayerPersonalShow f2.f4 = BLOB OUTFIT (variable, pola
+            # e660/a361/e061), BUKAN loadout — sudah diisi rewrite_equipped dari
+            # store. Menimpanya dgn varint loadout = blob hancur -> client balik
+            # ke outfit default pas relog ("equip nggak nempel"). Jangan disentuh.
         return out
     return data
 
@@ -2096,6 +2123,26 @@ class H(BaseHTTPRequestHandler):
                         d["blocked"] = [x for x in (d.get("blocked") or []) if x != str(other)]
                         store.save(d)
                     data = _ok_json()
+                elif name == "ModifyNickname":
+                    # ganti nama: f1 = nickname (string), f2 = use_card. Echo balik f1.
+                    plain = _safe_plain(body)
+                    newnick = ""
+                    for f, wt, v in iter_fields(plain):
+                        if f == 1 and wt == 2:
+                            try:
+                                newnick = v.decode()
+                            except Exception:
+                                pass
+                    newnick = newnick.strip()
+                    if newnick:
+                        d = store.load(acct)
+                        d["nickname"] = newnick
+                        store.save(d)
+                        sys.stderr.write("NICK acct=%s -> %r\n" % (acct, newnick))
+                        o = bytearray(); pb_str(o, 1, newnick)
+                        data = bytes(o)
+                    else:
+                        data = b""
                 elif name in EMPTY_RES_ENDPOINTS:
                     data = build_empty_res(name)
                 else:
