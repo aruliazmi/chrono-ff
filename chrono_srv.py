@@ -274,7 +274,7 @@ def parse_f2(f2):
     return f7, f9
 
 
-def build_f2(suit, blob, f7, f9):
+def build_f2(suit, blob, f7, f9, emote_blob=b""):
     o = bytearray()
     pb_int(o, 1, suit)
     pb_int(o, 2, 0)
@@ -282,7 +282,7 @@ def build_f2(suit, blob, f7, f9):
     pb_int(o, 5, 0)
     pb_int(o, 6, 0)
     pb_bytes(o, 7, f7)
-    pb_bytes(o, 8, b"")
+    pb_bytes(o, 8, emote_blob)     # f8 = emote slots {1:slot, 2:emote_id}
     pb_bytes(o, 9, f9)
     pb_int(o, 12, 0)
     return bytes(o)
@@ -878,6 +878,10 @@ def splice_vault(name, data, acct):
         blob = d.get("equipped_blob", "")
         blob = bytes.fromhex(blob) if blob else b""
         out = rewrite_equipped(data, suit, blob)
+        # blok clan canned ("OKEGASSS") -> clan milik akun (atau kosong kalau
+        # belum ada clan) — jangan biarkan akun baru "masuk" guild rekaman.
+        clan = store.clan_get(int(d["clan_id"])) if d.get("clan_id") else None
+        out = stamp_clan(out, clan)
         # nick + loadout blob per akun (kalau akun sudah punya state sendiri)
         nick = d.get("nickname")
         ids = d.get("loadout_ids") or []
@@ -889,8 +893,11 @@ def splice_vault(name, data, acct):
                     out = _patched_nested(out, pf, _patch_profile(sub, d))
         else:
             f1 = _pb_nested(out, 1)
-            if f1 and nick:
-                out = _patched_nested(out, 1, _patch_sub_nick(f1, nick))
+            if f1:
+                if nick:
+                    f1 = _patch_profile(f1, d)   # nick + banner + headpic di lobby
+                f1 = patch_char_entry_blob(f1, suit, blob)
+                out = _patched_nested(out, 1, f1)
         if ids:
             packed = bytearray()
             for n in ids:
@@ -916,6 +923,92 @@ def _patch_loadout_blob(f2, packed):
 def _patch_login_profile_loadout(f2, packed):
     """LoginGetProfile f2.g2 = 65-byte loadout blob."""
     return pb_rewrite_bytes(f2, 2, packed)
+
+
+# --- clan stamp: blok clan canned per akun --------------------------------------
+# Semua profil canned bawa clan akun rekaman (nama "OKEGASSS", id 12534902) —
+# akun baru jadi keliatan "masuk" guild itu. stamp_clan() timpa blok clan
+# (sub-msg yang f2-nya nama clan rekaman) dengan clan milik akun; clanless ->
+# nama kosong + id 0. Jalankan SETELAH stamp SELF_PATHS (nilai terakhir menang,
+# jadi f3 yang sempat di-stamp jadi account_id ikut dibetulkan).
+CANNED_CLAN_NAME = b"OKEGASSSS"   # clan akun rekaman (PENTING: 3 huruf S di akhir)
+
+def _safe_fields(buf):
+    """iter_fields anti-crash: bytes nggak valid protobuf -> None."""
+    try:
+        return list(iter_fields(buf))
+    except Exception:
+        return None
+
+def _rewrite_clan_msg(sub, name_b, cid):
+    """Sub-msg blok clan: f2 = nama, f3 = clan_id; sisanya verbatim."""
+    o = bytearray()
+    for f, wt, v in iter_fields(sub):
+        if f == 2 and wt == 2:
+            pb_bytes(o, 2, name_b)
+        elif f == 3 and wt == 0:
+            pb_int(o, 3, int(cid))
+        elif wt == 0:
+            pb_int(o, f, v)
+        elif wt == 2:
+            pb_bytes(o, f, v)
+    return bytes(o)
+
+def stamp_clan(buf, clan):
+    """Timpa SEMUA blok clan canned (sub-msg yang f2-nya nama clan rekaman)
+    dengan clan milik akun. clan=None -> nama kosong + id 0 (nggak punya clan).
+    Jalankan SETELAH stamp SELF_PATHS (nilai terakhir menang, jadi f3 yang sempat di-stamp jadi account_id dibetulkan di sini)."""
+    if clan:
+        name_b = str(clan.get("clan_name") or "").encode()
+        cid = int(clan.get("clan_id") or 0)
+    else:
+        name_b, cid = b"", 0
+
+    def rec(buf):
+        out = bytearray()
+        changed = False
+        for f, wt, v in iter_fields(buf):
+            if wt == 2 and v == CANNED_CLAN_NAME:
+                # nama clan canned bisa nongol di field mana pun
+                # (f2 di blok f6, f13 di dalam profil copy) -> replace generik
+                pb_bytes(out, f, name_b); changed = True
+            elif wt == 2:
+                inner, ch = rec(v)
+                if f == 6 and CANNED_CLAN_NAME in v:
+                    # blok clan top-level f6: f3 = clan_id -> id milik akun
+                    try:
+                        inner = pb_rewrite_int(inner, 3, int(cid)); ch = True
+                    except Exception:
+                        pass
+                if ch:
+                    pb_bytes(out, f, inner); changed = True
+                else:
+                    pb_bytes(out, f, v)
+            elif wt == 0:
+                pb_int(out, f, v)
+        return bytes(out), changed
+
+    out, _ = rec(buf)
+    return out
+
+def patch_char_entry_blob(f1, suit, blob):
+    """LoginGetProfile f1 = 35 entry char {1=char_id, 2=type, 3=0, 4=blob24}.
+    Entry char ter-equip (f1 == suit) HARUS bawa blob outfit dari store —
+    kalau tidak, lobby render outfit default canned walau profil udah bener."""
+    if not blob or not suit:
+        return f1
+    out = bytearray()
+    changed = False
+    for f, wt, v in iter_fields(f1):
+        if wt == 2:
+            fl = _safe_fields(v)
+            if fl and any(g == 1 and w2 == 0 and v2 == suit for g, w2, v2 in fl):
+                pb_bytes(out, f, pb_rewrite_bytes(v, 4, blob)); changed = True
+            else:
+                pb_bytes(out, f, v)
+        elif wt == 0:
+            pb_int(out, f, v)
+    return bytes(out) if changed else f1
 
 
 def _ack_ordered(name):
@@ -1077,7 +1170,16 @@ def build_backpack(d):
     pick = (d.get("equipped_show") or d.get("equipped_emote"))
     f9 = varint_bytes(int(pick)) if pick else b""
 
-    body = build_f2(suit, blob, bytes(f7), f9)
+    # f8 = emote slots {1:slot, 2:emote_id} — dulu SELALU kosong, makanya emote
+    # nggak nampak lagi di lobby setelah relog.
+    emote_blob = bytearray()
+    for slot in sorted((d.get("emote_slots") or {}).items(), key=lambda kv: int(kv[0])):
+        e = bytearray()
+        pb_int(e, 1, int(slot[0]))
+        pb_int(e, 2, int(slot[1]))
+        pb_bytes(emote_blob, 1, bytes(e))
+
+    body = build_f2(suit, blob, bytes(f7), f9, bytes(emote_blob))
     out = bytearray(f1)         # currency verbatim
     out.append(0x12)            # field 2 tag
     pb_varint(out, len(body))
@@ -2034,9 +2136,11 @@ class H(BaseHTTPRequestHandler):
                     if name == "GetClanMembers":
                         data = build_clan_members(clan) if clan else b""
                     elif name == "GetClanInfoByClanID":
-                        data = build_clan_info(clan) if clan else CORE_RESP.get(name, b"")
+                        # clan tak dikenal -> KOSONG, bukan canned (canned =
+                        # guild akun rekaman, bikin akun baru "masuk" guild lama)
+                        data = build_clan_info(clan) if clan else build_empty_res(name)
                     else:
-                        data = CORE_RESP.get(name, b"")
+                        data = build_empty_res(name)
                 elif name in ("GetClanApplicantListByClanID", "GetClanNews", "GetClanLuckyBagsInfo"):
                     data = build_empty_res(name)
                 elif name == "CreateClan":
