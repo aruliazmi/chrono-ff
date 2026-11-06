@@ -44,6 +44,30 @@ STRICT_TOKEN = os.environ.get("FF_STRICT_TOKEN", "0") == "1"
 # jangan bekukan waktu di module scope — pakai srv_now() per-request (lihat bawah)
 
 
+def _similar_accounts(aid):
+    """Cari akun yang ID-nya MIRIP (beda leading zero / kurang-lebih digit)
+    buat nolong user yang salah ketik ID pas login. Contoh: login "6666666"
+    padahal akun aslinya "666666", atau "061003" vs "61003"."""
+    try:
+        pdir = os.path.join(BASE, "players")
+        cands = []
+        for f in os.listdir(pdir):
+            if not f.endswith(".json"):
+                continue
+            other = f[:-5]
+            if other == aid or not other.isdigit():
+                continue
+            if (other.lstrip("0") == aid.lstrip("0")
+                    or other[:4] == aid[:4] or other[-4:] == aid[-4:]):
+                cands.append(other)
+        cands = sorted(set(cands))[:3]
+        if cands:
+            return "Mungkin maksudmu: %s ?" % ", ".join(cands)
+    except Exception:
+        pass
+    return ""
+
+
 def load_canned():
     import glob as _g
     d = {}
@@ -2506,7 +2530,12 @@ class H(BaseHTTPRequestHandler):
         d = store.load(aid)
         # akun belum pernah set password (guest) -> login langsung
         if d.get("password_hash") and not store.check_password(d, pw):
-            return self.send(401, "Password salah")
+            # KASUS PALING SERING: user salah ketik ID (mis. daftar "666666",
+            # login "6666666") -> yang ke-load akun GUEST beda yang passwordnya
+            # null, bukan akun asli. Kasih petunjuk ID yang mirip biar ketahuan.
+            hint = _similar_accounts(aid)
+            sys.stderr.write("WEBVIEW LOGIN GAGAL acct=%s (password salah) hint=%s\n" % (aid, hint))
+            return self.send(401, "Password salah. %s" % (hint or "Cek lagi ID kamu."))
         sys.stderr.write("WEBVIEW LOGIN acct=%s\n" % aid)
         return self.send(200, json.dumps(session_payload(acct=aid)), "application/json")
 
