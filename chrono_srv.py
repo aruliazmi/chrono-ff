@@ -1526,17 +1526,29 @@ def session_payload(token=None, acct=None):
     """Payload /chrono/session — SKEMA ASLI (dari capture resp JSON server asli):
       ok, account_id, token, session_time, vip_time, server_time, expires_at
 
-    PENTING: server ASLI balikin token yang SAMA lintas-poll (capture: 7 poll
-    berturut sid identik). Client simpan token itu, nativeCompleteLogin cocokkan.
-    Kalau tiap poll kita mint token BARU (sid/jti ganti), restore gagal ->
-    SessionRejected -> relogin. Jadi ECHO token client apa adanya (walau
-    ditandatangani server lain — signature bukan urusan kita di sini).
+    ATURAN PENTING (biang relogin yang lama ketemu):
+    - `account_id` di TOKEN harus SAMA PERSIS dengan `sub` DAN dengan account_id
+      di respons. Kalau beda (mis. sub="061003" tapi claim acc=61003 int),
+      nativeCompleteLogin tolak -> SessionRejected -> relogin.
+    - Token yang claim-nya INKONSISTEN (versi lama / dari secret lain) JANGAN
+      di-echo — mint token BARU yang konsisten. Echo token rusak = client
+      nyimpen ulang token rusak = loop selamanya.
+    - Token yang klaimnya konsisten & ada signature kita = aman di-echo
+      (server asli juga pertahankan sid lintas-poll).
     """
     t = srv_now()
     tok = (token or "").strip()
-    if not tok or tok.count(".") != 2:
-        tok = mint_token(acct)
-    c = _tok_claims(tok)
+    c = _tok_claims(tok) if tok.count(".") == 2 else {}
+    # konsisten = account_id == sub sebagai string
+    acc_in = c.get("account_id")
+    sub_in = c.get("sub")
+    consistent = (acc_in is not None and sub_in is not None
+                  and str(acc_in) == str(sub_in))
+    if not tok or tok.count(".") != 2 or not consistent:
+        # token nggak ada / rusak / klaim inkonsisten -> bikin yang bener
+        identity = str(sub_in or acc_in or acct or ACCOUNT_ID)
+        tok = mint_token(identity)
+        c = _tok_claims(tok)
     exp = int(c.get("exp") or (t + TOKEN_TTL))
     sub = str(c.get("sub") or c.get("account_id") or acct or ACCOUNT_ID)
     return {
@@ -2120,7 +2132,16 @@ class H(BaseHTTPRequestHandler):
                 # Mint baru tiap poll = sid ganti = restore handshake gagal = relogin.
                 tok = (self.headers.get("Authorization", "") or "").split("Bearer", 1)[-1].strip()
                 acct = acct_from_auth(self.headers)
-                return self.send(200, json.dumps(session_payload(token=tok, acct=acct)))
+                pl = session_payload(token=tok, acct=acct)
+                # DIAG: catat token masuk vs keluar (tok dicari di log)
+                try:
+                    c_in = _tok_claims(tok)
+                    sys.stderr.write("DIAG session acct=%s in{sub=%s,acc=%r,sid=%s} out{acc=%r} echo=%s len=%d\n" % (
+                        acct, c_in.get("sub"), c_in.get("account_id"), str(c_in.get("sid"))[:8],
+                        pl.get("account_id"), pl.get("token") == tok, len(pl.get("token", ""))))
+                except Exception as _e:
+                    sys.stderr.write("DIAG session err %s\n" % _e)
+                return self.send(200, json.dumps(pl))
             if self.path == "/login/MajorModifyNickname":
                 # client ganti nama lewat /login/, BUKAN /core/ModifyNickname —
                 # dulu dijawab login_answer (MajorLoginRes) -> popup error.
