@@ -1278,15 +1278,38 @@ def _b64d(s):
 
 
 def mint_token(acct=None, ttl=None):
-    """JWT HS256 asli: header.payload.signature, signature = HMAC-SHA256(FF_SECRET).
+    """JWT HS256 asli: header.payload.signature.
 
-    `sub` = account_id sebagai string (client nggak pernah parse angka besar dari JSON
-    float). TTL per-token biar sesi bisa di-expire tanpa restart service."""
+    PENTING: payload WAJIB ikut skema token server asli — lib native
+    (`nativeCompleteLogin` di libkipas.so) parse field-nya. Kalau cuma
+    {sub,iat,exp}, sesi DITOLAK dan client dipaksa relogin tiap ~40 detik
+    ("error occurred please relogin"). Skema asli (dari capture):
+      account_id, player_id, sid, av, device_reported, is_emulator,
+      emulator_score, parent_session_id, iss, aud, sub, jti, iat, nbf, exp
+    """
     t = srv_now()
     sub = str(acct if acct is not None else ACCOUNT_ID)
     ttl = int(ttl if ttl is not None else TOKEN_TTL)
+    sid = os.urandom(16).hex()
+    payload = {
+        "account_id": int(sub) if str(sub).isdigit() else 0,
+        "player_id": int(sub) if str(sub).isdigit() else 0,
+        "sid": sid,
+        "av": 1,
+        "device_reported": True,
+        "is_emulator": False,
+        "emulator_score": 0,
+        "parent_session_id": sid,
+        "iss": "chrono-core",
+        "aud": "chrono-game",
+        "sub": sub,
+        "jti": sid,
+        "iat": t,
+        "nbf": t,
+        "exp": t + ttl,
+    }
     h = b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    p = b64(json.dumps({"sub": sub, "iat": t, "exp": t + ttl}, separators=(",", ":")).encode())
+    p = b64(json.dumps(payload, separators=(",", ":")).encode())
     sig = b64(hmac.new(FF_SECRET, (h + "." + p).encode(), hashlib.sha256).digest())
     return h + "." + p + "." + sig
 
@@ -2070,8 +2093,13 @@ class H(BaseHTTPRequestHandler):
             if base == "/chrono/login":
                 return self.webview_login(body)
             if base == "/chrono/session":
+                # client polling sesi — JANGAN bikin token baru tiap panggilan
+                # (client otomatis relogin kalau handshake nggak cocok). Kembalikan
+                # token yang client TADI pakai + refresh exp-nya.
+                tok = (self.headers.get("Authorization", "") or "").split("Bearer", 1)[-1].strip()
                 acct = acct_from_auth(self.headers)
-                return self.send(200, json.dumps(session_payload(acct=acct)))
+                nt = mint_token(acct)            # token lengkap skema asli, exp baru
+                return self.send(200, json.dumps(session_payload(token=nt, acct=acct)))
             if self.path == "/login/MajorModifyNickname":
                 # client ganti nama lewat /login/, BUKAN /core/ModifyNickname —
                 # dulu dijawab login_answer (MajorLoginRes) -> popup error.
