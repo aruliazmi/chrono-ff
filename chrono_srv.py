@@ -1989,6 +1989,27 @@ class H(BaseHTTPRequestHandler):
             if base == "/chrono/session":
                 acct = acct_from_auth(self.headers)
                 return self.send(200, json.dumps(session_payload(acct=acct)))
+            if self.path == "/login/MajorModifyNickname":
+                # client ganti nama lewat /login/, BUKAN /core/ModifyNickname —
+                # dulu dijawab login_answer (MajorLoginRes) -> popup error.
+                # Body AES = proto_CSModifyNicknameReq {f1=nickname, f2=use_card}.
+                acct = acct_from_auth(self.headers)
+                nick = ""
+                try:
+                    plain = aes_decrypt(body)
+                    for f, wt, v in iter_fields(plain):
+                        if f == 1 and wt == 2:
+                            nick = v.decode()
+                except Exception as ex:
+                    sys.stderr.write("NICK body invalid acct=%s (%s)\n" % (acct, ex))
+                nick = nick.strip()
+                if nick:
+                    d = store.load(acct)
+                    d["nickname"] = nick
+                    store.save(d)
+                    sys.stderr.write("NICK acct=%s -> %r\n" % (acct, nick))
+                o = bytearray(); pb_str(o, 1, nick)
+                return self.send(200, bytes(o), "application/octet-stream")
             if self.path.startswith("/login/"):
                 return self.login_answer(body)
             if self.path.startswith("/core/"):
