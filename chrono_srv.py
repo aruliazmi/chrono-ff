@@ -1508,23 +1508,30 @@ def stamp_old_removed():
 
 
 def session_payload(token=None, acct=None):
-    """Payload /chrono/session + handoff — token & session_time dari token yang SAMA,
-    biar nggak ada dua token beda isi dalam satu login."""
+    """Payload /chrono/session — SKEMA ASLI (dari capture resp JSON server asli):
+      ok, account_id, token, session_time, vip_time, server_time, expires_at
+    - session_time = deadline sesi (server asli set now+24j, di-refresh tiap poll)
+    - expires_at   = expiry token JWT
+    Client (ChronoLogin$4$1) kirim account_id+token+session_time+vip_time+
+    server_time ke nativeCompleteLogin(); field 'ok'/'expires_at' dibaca buat
+    validasi. Kurang field = sesi ditolak = relogin."""
     t = srv_now()
     tok = token or mint_token(acct)
     exp = t + TOKEN_TTL
     try:
-        d = verify_token(tok)
+        d = verify_token(tok, allow_expired=True)
         if d and d.get("exp"):
             exp = int(d["exp"])
     except Exception:
         pass
     return {
+        "ok": True,
         "account_id": str(acct or ACCOUNT_ID),
         "token": tok,
         "session_time": exp,
         "vip_time": 0,
         "server_time": t,
+        "expires_at": exp,
     }
 
 
