@@ -28,9 +28,11 @@ DEFAULT = {
     "gender": 0,
     "inventory": {},
     "equipped": {},
-    "equipped_suit": 102000008,
-    "equipped_blob": "f192e660eb96a3619c9be06180a89763c0b5ce6480c38566",
-    "equipped_character": 102000008,
+    # Default akun baru = state AWAL game, bukan state akun rekaman:
+    # karakter Adam (101000001), tanpa banner/headpic/skill/emote/loadout.
+    "equipped_suit": 101000001,
+    "equipped_blob": "fd95e660d998a361eb9ce06180a89763c0b5ce6480c38566",
+    "equipped_character": 101000001,
     "equipped_emote": 0,
     "equipped_weapon": 0,
     "equipped_pet": 0,
@@ -39,6 +41,8 @@ DEFAULT = {
     "equipped_headpic": 0,
     "emote_slots": {},
     "loadout_ids": [],
+    "loadout_slots": [],
+    "avatar_skills": {},            # {avatar_id: {slot: skill_id}} — kosong = belum equip
     "mutations": {},
     # --- sosial ---
     "friends": [],                  # [account_id (str), ...]

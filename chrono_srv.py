@@ -395,28 +395,16 @@ def backpack_template():
 
 def _skill_entries(skills, base=None):
     """f5 = equiped_skills (repeated AvatarSkillSlot {1=slot_id, 2=skill_id}).
-    skills = {slot: skill_id}. base = entry template (list (f,wt,v) dari
-    iter_fields) — dipakai kalau slot nggak di-set user. Return: list bytes."""
-    base_vals = [v for f, wt, v in (base or []) if wt == 2]
-    if not skills:
-        return base_vals
-    ent = {}
-    for v in base_vals:
-        d2 = {}
-        for g, w2, x in iter_fields(v):
-            if w2 == 0:
-                d2[g] = x
-        if 1 in d2:
-            ent[int(d2[1])] = d2.get(2, 0)
+    skills = {slot: skill_id} milik akun. None = belum punya state (ikut
+    template); {} = eksplisit kosong (akun baru) -> TANPA skill, jangan
+    warisi skill akun rekaman. Return: list bytes."""
+    if skills is None:
+        return [v for f, wt, v in (base or []) if wt == 2]
     out = []
-    slots = set(int(k) for k in skills) | set(ent)
-    for slot in sorted(slots):
+    for slot in sorted({0, 1, 2, 3} | {int(k) for k in skills}):
         e = bytearray()
         pb_int(e, 1, slot)
-        if str(slot) in skills:
-            pb_int(e, 2, int(skills[str(slot)]))
-        else:
-            pb_int(e, 2, int(ent.get(slot, 0) or 0))
+        pb_int(e, 2, int(skills.get(str(slot), skills.get(slot, 0)) or 0))
         out.append(bytes(e))
     return out
 
@@ -432,10 +420,12 @@ def build_equipped_state(suit, blob, skills=None, base=None):
     pb_bytes(o, 4, blob)
     ents = _skill_entries(skills, base)
     if not ents:
-        for slot, val in [(0, 806), (1, 0), (2, 0), (3, 0)]:
+        # belum ada skill (akun baru / semua slot kosong) -> 4 slot skill 0,
+        # JANGAN warisi skill akun rekaman
+        for slot in range(4):
             e = bytearray()
             pb_int(e, 1, slot)
-            pb_int(e, 2, val)
+            pb_int(e, 2, 0)
             ents.append(bytes(e))
     for e in ents:
         pb_bytes(o, 5, e)
@@ -848,54 +838,47 @@ def _patch_profile(sub, d):
     nick = d.get("nickname") or ("Player" + str(d.get("account_id", ""))[-5:])
     sub = pb_rewrite_bytes(sub, 3, nick.encode())
     b = d.get("equipped_banner")
-    if b:
+    if "equipped_banner" in d:
         try:
-            sub = pb_rewrite_int(sub, 11, int(b))
+            sub = pb_rewrite_int(sub, 11, int(b or 0))
         except (TypeError, ValueError):
             pass
     h = d.get("equipped_headpic")
-    if h:
+    if "equipped_headpic" in d:
         try:
-            sub = pb_rewrite_int(sub, 12, int(h))
+            sub = pb_rewrite_int(sub, 12, int(h or 0))
         except (TypeError, ValueError):
             pass
     # f32 = weapon_skin_shows (proto_AccountInfoBasic) — senjata yang DIPAJANG
     # di card profil. 5-byte varint item id skin (mis. b5d1cab003 = 907192501).
     # Dulu nggak pernah di-inject -> card profil selalu senjata canned (Titan)
     # walau loadout user sudah ganti.
-    sh = d.get("equipped_show")
-    if sh:
+    if "equipped_show" in d:
         try:
-            sub = pb_rewrite_bytes(sub, 32, varint_bytes(int(sh)))
+            sh = int(d.get("equipped_show") or 0)
+            sub = pb_rewrite_bytes(sub, 32, varint_bytes(sh) if sh else b"")
         except (TypeError, ValueError):
             pass
     return sub
 
 
 def seed_account(acct, d):
-    """Akun baru dapet COPY template rekaman (loadout/nick), bukan lihat punya
-    akun 12534902. Setelah ini tiap akun punya state sendiri yang bisa diverge."""
+    """Akun baru = state AWAL game (Adam, tanpa banner/skill/emote/loadout).
+    JANGAN copy loadout/state dari canned — itu state akun rekaman."""
     changed = False
-    if not d.get("loadout_ids"):
-        blob = None
-        ps = CORE_RESP.get("GetPlayerPersonalShow")
-        if ps:
-            f2 = _pb_nested(ps, 2)
-            if f2:
-                f4 = _pb_nested(f2, 4)
-                if f4 and len(f4) >= 30:
-                    blob = f4
-        if blob:
-            ids, i = [], 0
-            try:
-                while i < len(blob):
-                    n, i = parse_varint(blob, i)
-                    ids.append(n)
-            except Exception:
-                ids = []
-            if ids:
-                d["loadout_ids"] = ids
-                changed = True
+    if not d.get("equipped_suit"):
+        d["equipped_suit"] = 101000001
+        d["equipped_character"] = 101000001
+        b = char_blob(101000001)
+        if b:
+            d["equipped_blob"] = b.hex()
+        changed = True
+    if d.get("avatar_skills") is None:
+        d["avatar_skills"] = {}
+        changed = True
+    if d.get("loadout_slots") is None:
+        d["loadout_slots"] = []
+        changed = True
     if not d.get("nickname"):
         d["nickname"] = "Player" + str(acct)[-5:]
         changed = True
@@ -1051,7 +1034,8 @@ def patch_char_entry_blob(f1, suit, blob, skills_map=None):
                 if g == 1 and w2 == 0:
                     av = v2
                     break
-            sk = (skills_map or {}).get(str(av)) if av is not None else None
+            sk = ((skills_map or {}).get(str(av), {})
+                  if (skills_map is not None and av is not None) else None)
             e = v
             if is_sel:
                 if blob:
@@ -1061,7 +1045,7 @@ def patch_char_entry_blob(f1, suit, blob, skills_map=None):
             elif fl and any(g == 6 and w2 == 0 and v2 == 1 for g, w2, v2 in fl):
                 e = pb_rewrite_int(e, 6, 0)      # cabut flag terpilih karakter lain
                 changed = True
-            if sk:
+            if sk is not None:
                 base = [(g, w2, x) for g, w2, x in iter_fields(e) if g == 5 and w2 == 2]
                 oe = bytearray()
                 for g, w2, x in iter_fields(e):
@@ -1181,28 +1165,13 @@ def build_mutation_ack(name, d, req):
                 (pb_int if wt == 0 else pb_bytes)(o, 7, v)
         elif f == 8:                     # daftar emote {1:slot, 2:emote}
             if wt == 2:
+                # HANYA dari emote_slots akun — jangan warisi slot emote
+                # template (dulu entry canned ikut -> "equip 1 jadi banyak").
                 body = bytearray()
-                slots_done = set()
-                for _, ewt, entry in iter_fields(v):
-                    if ewt != 2:
-                        continue          # entry varint: bukan slot {1:slot,2:emote}
-                    sub = dict((a, c) for a, _, c in iter_fields(entry))
-                    slot = sub.get(1)
-                    em = emotes.get(slot, sub.get(2))
-                    if slot is None:
-                        continue
+                for slot in sorted(emotes, key=lambda s: int(s)):
                     e = bytearray()
                     pb_int(e, 1, int(slot))
-                    if em:
-                        pb_int(e, 2, int(em))
-                    pb_bytes(body, 1, bytes(e))
-                    slots_done.add(int(slot))
-                for slot in sorted(emotes):
-                    if slot in slots_done:
-                        continue
-                    e = bytearray()
-                    pb_int(e, 1, slot)
-                    pb_int(e, 2, emotes[slot])
+                    pb_int(e, 2, int(emotes[slot]))
                     pb_bytes(body, 1, bytes(e))
                 pb_bytes(o, 8, bytes(body))
             else:
@@ -2198,6 +2167,9 @@ class H(BaseHTTPRequestHandler):
                         if ids:
                             d["loadout_ids"] = ids
                             d["equipped_weapon"] = ids[0]
+                            # card profil (f32 weapon_skin_shows) ikut senjata
+                            # utama yang baru di-equip — bukan state canned
+                            d["equipped_show"] = ids[0]
                             m_id = ids[0]
                     elif name == "ChooseEmote":
                         slot = f1 if isinstance(f1, int) else 0
