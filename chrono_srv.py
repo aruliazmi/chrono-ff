@@ -393,19 +393,52 @@ def backpack_template():
     return _BACKPACK_TPL
 
 
-def build_equipped_state(suit, blob):
-    """Structure #2 (dipakai GetPlayerPersonalShow / LoginGetProfile / ack ChangeClothes):
-    f1=suit, f2=8, f3=0, f4=blob, f5=slots, f6=1, f9=0."""
+def _skill_entries(skills, base=None):
+    """f5 = equiped_skills (repeated AvatarSkillSlot {1=slot_id, 2=skill_id}).
+    skills = {slot: skill_id}. base = entry template (list (f,wt,v) dari
+    iter_fields) — dipakai kalau slot nggak di-set user. Return: list bytes."""
+    base_vals = [v for f, wt, v in (base or []) if wt == 2]
+    if not skills:
+        return base_vals
+    ent = {}
+    for v in base_vals:
+        d2 = {}
+        for g, w2, x in iter_fields(v):
+            if w2 == 0:
+                d2[g] = x
+        if 1 in d2:
+            ent[int(d2[1])] = d2.get(2, 0)
+    out = []
+    slots = set(int(k) for k in skills) | set(ent)
+    for slot in sorted(slots):
+        e = bytearray()
+        pb_int(e, 1, slot)
+        if str(slot) in skills:
+            pb_int(e, 2, int(skills[str(slot)]))
+        else:
+            pb_int(e, 2, int(ent.get(slot, 0) or 0))
+        out.append(bytes(e))
+    return out
+
+
+def build_equipped_state(suit, blob, skills=None, base=None):
+    """Structure #2 = proto_AvatarProfile (GetPlayerPersonalShow f2 / LoginGetProfile
+    / ack SelectProfile|ChangeClothes|EquipSkill): f1=suit, f2=8, f3=0, f4=blob,
+    f5=equiped_skills (repeated {1=slot,2=skill}), f6=1, f9=0."""
     o = bytearray()
     pb_int(o, 1, suit)
     pb_int(o, 2, 8)
     pb_int(o, 3, 0)
     pb_bytes(o, 4, blob)
-    for slot, val in [(0, 806), (1, 0), (2, 0), (3, 0)]:
-        e = bytearray()
-        pb_int(e, 1, slot)
-        pb_int(e, 2, val)
-        pb_bytes(o, 5, bytes(e))
+    ents = _skill_entries(skills, base)
+    if not ents:
+        for slot, val in [(0, 806), (1, 0), (2, 0), (3, 0)]:
+            e = bytearray()
+            pb_int(e, 1, slot)
+            pb_int(e, 2, val)
+            ents.append(bytes(e))
+    for e in ents:
+        pb_bytes(o, 5, e)
     pb_int(o, 6, 1)
     pb_int(o, 9, 0)
     return bytes(o)
@@ -532,9 +565,9 @@ def looks_valid_msg(buf):
     return i == len(buf)
 
 
-def rewrite_equipped(buf, suit, blob):
-    """Rekursif re-serialize, ganti tiap equipped-state (structure #2) dgn state baru."""
-    new_eq = build_equipped_state(suit, blob)
+def rewrite_equipped(buf, suit, blob, skills=None):
+    """Rekursif re-serialize, ganti tiap AvatarProfile (structure #2) dgn state baru.
+    skills = {slot: skill_id} milik avatar terpilih (None = ikut template)."""
     out = bytearray()
     i = 0
     while i < len(buf):
@@ -551,13 +584,16 @@ def rewrite_equipped(buf, suit, blob):
             i = j + n
             content = buf[j:i]
             if is_equipped(content):
+                # pertahankan entry skill template buat slot yang nggak di-set
+                base = [(g, w2, x) for g, w2, x in iter_fields(content) if g == 5 and w2 == 2]
+                new_eq = build_equipped_state(suit, blob, skills, base)
                 out.append(k)
                 lb = bytearray()
                 pb_varint(lb, len(new_eq))
                 out.extend(lb)
                 out.extend(new_eq)
             elif looks_valid_msg(content):
-                r = rewrite_equipped(content, suit, blob)
+                r = rewrite_equipped(content, suit, blob, skills)
                 out.append(k)
                 lb = bytearray()
                 pb_varint(lb, len(r))
@@ -887,7 +923,8 @@ def splice_vault(name, data, acct):
         suit = d.get("equipped_suit") or 102000008
         blob = d.get("equipped_blob", "")
         blob = bytes.fromhex(blob) if blob else b""
-        out = rewrite_equipped(data, suit, blob)
+        skills = d.get("avatar_skills", {}).get(str(suit)) or {}
+        out = rewrite_equipped(data, suit, blob, skills)
         # blok clan canned ("OKEGASSS") -> clan milik akun (atau kosong kalau
         # belum ada clan) — jangan biarkan akun baru "masuk" guild rekaman.
         clan = store.clan_get(int(d["clan_id"])) if d.get("clan_id") else None
@@ -906,7 +943,7 @@ def splice_vault(name, data, acct):
             if f1:
                 if nick:
                     f1 = _patch_profile(f1, d)   # nick + banner + headpic di lobby
-                f1 = patch_char_entry_blob(f1, suit, blob)
+                f1 = patch_char_entry_blob(f1, suit, blob, d.get("avatar_skills"))
                 out = _patched_nested(out, 1, f1)
         if ids:
             # PITFALL: LoginGetProfile f2.g2 = daftar INDEKS SLOT (slot*100+6,
@@ -995,12 +1032,12 @@ def stamp_clan(buf, clan):
     out, _ = rec(buf)
     return out
 
-def patch_char_entry_blob(f1, suit, blob):
-    """LoginGetProfile f1 = 35 entry char {1=char_id, 2=type, 3=0, 4=blob24, 6=flag}.
-    - Entry char ter-equip (f1 == suit): f4 = blob outfit dari store + f6 = 1
-    - Entry lain: f6 = 0
-    f6=1 = karakter TERPILIH (canned: 102000004 punya f6=1). Tanpa ini client
-    relog balik ke karakter akun rekaman walau suit di store sudah ganti."""
+def patch_char_entry_blob(f1, suit, blob, skills_map=None):
+    """LoginGetProfile f1 = 35 entry AvatarProfile {1=avatar_id, 2=level, 3=skin,
+    4=clothes, 5=equiped_skills, 6=is_selected, 9=end_time}.
+    - Entry avatar terpilih (f1 == suit): f4 = blob store + f6 = 1; lainnya f6 = 0
+    - f5 (skills) tiap entry diisi dari avatar_skills akun kalau ada
+    f6=1 = karakter TERPILIH. Tanpa ini client relog balik ke karakter rekaman."""
     if not suit:
         return f1
     out = bytearray()
@@ -1009,6 +1046,12 @@ def patch_char_entry_blob(f1, suit, blob):
         if wt == 2:
             fl = _safe_fields(v)
             is_sel = bool(fl) and any(g == 1 and w2 == 0 and v2 == suit for g, w2, v2 in fl)
+            av = None
+            for g, w2, v2 in (fl or []):
+                if g == 1 and w2 == 0:
+                    av = v2
+                    break
+            sk = (skills_map or {}).get(str(av)) if av is not None else None
             e = v
             if is_sel:
                 if blob:
@@ -1017,6 +1060,20 @@ def patch_char_entry_blob(f1, suit, blob):
                 changed = True
             elif fl and any(g == 6 and w2 == 0 and v2 == 1 for g, w2, v2 in fl):
                 e = pb_rewrite_int(e, 6, 0)      # cabut flag terpilih karakter lain
+                changed = True
+            if sk:
+                base = [(g, w2, x) for g, w2, x in iter_fields(e) if g == 5 and w2 == 2]
+                oe = bytearray()
+                for g, w2, x in iter_fields(e):
+                    if g == 5:
+                        continue                   # buang entry skill lama
+                    if w2 == 0:
+                        pb_int(oe, g, x)
+                    else:
+                        pb_bytes(oe, g, x)
+                for ent in _skill_entries(sk, base):
+                    pb_bytes(oe, 5, ent)
+                e = bytes(oe)
                 changed = True
             pb_bytes(out, f, e)
         elif wt == 0:
@@ -1053,19 +1110,29 @@ def build_mutation_ack(name, d, req):
     # struktur C (equipped-state #2) dipakai SelectProfile/EquipSkill/SelectPet-ish
     if name in ("SelectProfile", "EquipSkill", "ChangeClothes"):
         suit = d.get("equipped_suit", 102000015)
+        if name == "EquipSkill":
+            try:
+                rq = parse_mutation("EquipSkill", req)
+                if rq.get(1):
+                    suit = int(rq[1])          # ack = profile avatar yang diedit
+            except Exception:
+                pass
         blob = d.get("equipped_blob", "")
         if isinstance(blob, str):
             blob = bytes.fromhex(blob) if blob else b""
+        if name == "EquipSkill" and str(suit) != str(d.get("equipped_suit")):
+            blob = char_blob(suit) or b""     # avatar lain: blob default-nya
         o = bytearray()
         pb_int(o, 1, int(suit))
         pb_int(o, 2, 8)
         pb_int(o, 3, 0)
         if blob:
             pb_bytes(o, 4, blob)
-        # pertahankan entry slot f5 dari template (nilai ref*100+6)
-        for f, wt, v in fields:
-            if f == 5 and wt == 2:
-                pb_bytes(o, 5, v)
+        # f5 = equiped_skills: skill tersimpan avatar ini; sisanya ikut template
+        base = [(f, wt, v) for f, wt, v in fields if f == 5 and wt == 2]
+        sk = d.get("avatar_skills", {}).get(str(suit)) or {}
+        for ent in _skill_entries(sk, base):
+            pb_bytes(o, 5, ent)
         pb_int(o, 6, 1)
         pb_int(o, 9, 0)
         out = bytearray()
@@ -2147,7 +2214,7 @@ class H(BaseHTTPRequestHandler):
                         if pick:
                             d[key] = pick
                         m_id = pick
-                    elif name in ("SelectProfile", "EquipSkill"):
+                    elif name == "SelectProfile":
                         cid = f1
                         if cid:
                             d["equipped_character"] = cid
@@ -2156,6 +2223,17 @@ class H(BaseHTTPRequestHandler):
                             if b:
                                 d["equipped_blob"] = b.hex()
                         m_id = cid
+                    elif name == "EquipSkill":
+                        # proto_CSEquipSkillReq: f1=avatar_id, f2=slot_id, f3=skill_id
+                        av = f1
+                        slot = info.get(2)
+                        skill = info.get(3)
+                        if av and isinstance(slot, int) and isinstance(skill, int):
+                            d.setdefault("avatar_skills", {}) \
+                             .setdefault(str(av), {})[str(slot)] = skill
+                            sys.stderr.write("SKILL acct=%s avatar=%s slot=%s -> %s\n"
+                                             % (acct, av, slot, skill))
+                        m_id = skill
                     elif name == "SelectPet":
                         m_id = f1
                         if f1:
